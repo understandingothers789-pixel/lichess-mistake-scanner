@@ -245,7 +245,7 @@ def test_first_run_storage_and_filtered_review_across_games(tmp_path, pgn, fake_
         assert "Stockfish" in window.review.scan_button.toolTip()
         assert "UTC" in window.scanner.utc_end.toolTip()
         assert window.browser.review_filtered.toolTip()
-        assert window.review.scan_button.text() == "Set up Second Look Chess"
+        assert window.review.scan_button.text() == "Set up Second Look"
         window.review.scan_button.click()
         pump(app, lambda: window.setup_dialog.task is None)
         setup = window.setup_dialog

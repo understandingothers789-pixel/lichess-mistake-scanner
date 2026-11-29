@@ -60,7 +60,7 @@ class Window(QMainWindow):
         mark.setFixedSize(32, 32)
         mark.setPixmap(self.windowIcon().pixmap(QSize(32, 32), mark.devicePixelRatioF()))
         top.addWidget(mark)
-        top.addWidget(label(APP_NAME, "brand"))
+        top.addWidget(label("Second Look", "brand"))
         top.addSpacing(21)
         self.nav = []
         pages = (
@@ -281,7 +281,7 @@ class Window(QMainWindow):
         selected = self.library.engine(self.library.setting("active_engine"))
         self.engine_status.setText(selected["name"] if selected else "No engine selected")
         self.engine_status.setToolTip(selected.get("commit") or selected["path"] if selected else "Open Engine Manager to select Stockfish")
-        self.review.scan_button.setText("Start a scan" if selected else f"Set up {APP_NAME}")
+        self.review.scan_button.setText("Start a scan" if selected else "Set up Second Look")
         tip = "Choose a game source and start analyzing games." if selected else "Open setup to install or select Stockfish."
         self.review.scan_button.setToolTip(tip)
         self.review.scan_button.setAccessibleDescription(tip)
