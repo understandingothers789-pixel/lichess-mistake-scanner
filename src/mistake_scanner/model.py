@@ -11,7 +11,7 @@ import chess
 import chess.engine
 from platformdirs import user_data_path
 
-APP_NAME = "Second Look"
+APP_NAME = "Second Look Chess"
 SPEEDS = ("bullet", "blitz", "rapid", "classical")
 
 

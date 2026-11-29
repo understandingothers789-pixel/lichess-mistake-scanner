@@ -8,6 +8,7 @@ from PySide6.QtCore import QByteArray, QSize, QTimer, Qt
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
+from . import __version__
 from .database import Library
 from .maia import CHECKPOINT_NAME
 from .model import APP_NAME, GameFilter, SearchSettings, Source
@@ -39,7 +40,7 @@ class Window(QMainWindow):
         self.shutdown = None
         self.allowed_to_close = False
         self.close_requested = False
-        self.setWindowTitle(APP_NAME + " · Lichess Mistake Scanner")
+        self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self.setWindowIcon(QIcon(str(APP_ICON)))
         self.resize(1420, 930)
         self.setMinimumSize(900, 665)
@@ -148,7 +149,7 @@ class Window(QMainWindow):
 
     def _quick_start(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Second Look quick start")
+        dialog.setWindowTitle(f"{APP_NAME} quick start")
         dialog.resize(580, 400)
         layout = QVBoxLayout(dialog)
         layout.addWidget(label("Quick start", "title"))
@@ -165,7 +166,7 @@ class Window(QMainWindow):
             layout.addWidget(label(title, "section"))
             layout.addWidget(label(description, "muted", wrap=True))
         layout.addStretch()
-        layout.addWidget(button("Close", dialog.accept, tip="Return to Second Look."))
+        layout.addWidget(button("Close", dialog.accept, tip=f"Return to {APP_NAME}."))
         dialog.exec()
 
     def show_page(self, index):
@@ -280,7 +281,7 @@ class Window(QMainWindow):
         selected = self.library.engine(self.library.setting("active_engine"))
         self.engine_status.setText(selected["name"] if selected else "No engine selected")
         self.engine_status.setToolTip(selected.get("commit") or selected["path"] if selected else "Open Engine Manager to select Stockfish")
-        self.review.scan_button.setText("Start a scan" if selected else "Set up Second Look")
+        self.review.scan_button.setText("Start a scan" if selected else f"Set up {APP_NAME}")
         tip = "Choose a game source and start analyzing games." if selected else "Open setup to install or select Stockfish."
         self.review.scan_button.setToolTip(tip)
         self.review.scan_button.setAccessibleDescription(tip)
@@ -377,12 +378,13 @@ def launch(root: Path) -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SecondLook.LichessMistakeScanner")
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(str(APP_ICON)))
     style_application(app)
     try:
         window = Window(root)
     except Exception as exc:
-        error(QWidget(), "Second Look startup", str(exc))
+        error(QWidget(), f"{APP_NAME} startup", str(exc))
         return 1
     window.show()
     return app.exec()

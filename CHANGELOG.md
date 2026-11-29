@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.22
+
+- Renamed the app to Second Look Chess and added the version to its window title.
+- Put the version in the Windows and Python download filenames and extracted folders.
+
 ## v0.1.21
 
 - Move the game navigation buttons above the Analysis board, away from the moment controls below.

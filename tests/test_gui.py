@@ -12,6 +12,7 @@ from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from mistake_scanner import __version__
 from mistake_scanner.database import Library
 from mistake_scanner.gui import Window
 from mistake_scanner.model import SearchSettings
@@ -43,6 +44,7 @@ def test_full_information_navigation_and_scanner_stay_responsive(tmp_path, pgn, 
     window.runner.pool.factory = ScriptedStockfish
     window.show()
     try:
+        assert window.windowTitle() == f"Second Look Chess v{__version__}"
         window.show_page(2)
         assert str(tmp_path / "models" / "maia3-79m.pt") in window.scanner.model_location.text()
         scanner = window.scanner
@@ -243,7 +245,7 @@ def test_first_run_storage_and_filtered_review_across_games(tmp_path, pgn, fake_
         assert "Stockfish" in window.review.scan_button.toolTip()
         assert "UTC" in window.scanner.utc_end.toolTip()
         assert window.browser.review_filtered.toolTip()
-        assert window.review.scan_button.text() == "Set up Second Look"
+        assert window.review.scan_button.text() == "Set up Second Look Chess"
         window.review.scan_button.click()
         pump(app, lambda: window.setup_dialog.task is None)
         setup = window.setup_dialog

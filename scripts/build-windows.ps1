@@ -14,7 +14,8 @@ try {
 
     $version = & $python -c "from mistake_scanner import __version__; print(__version__)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Could not determine the package version.' }
-    $options = @('--noconfirm', '--clean', '--windowed', '--onedir', '--name', 'SecondLook', '--icon', 'src/mistake_scanner/assets/second-look.ico', '--paths', 'src', '--collect-data', 'mistake_scanner')
+    $appName = 'SecondLookChess'
+    $options = @('--noconfirm', '--clean', '--windowed', '--onedir', '--name', $appName, '--icon', 'src/mistake_scanner/assets/second-look.ico', '--paths', 'src', '--collect-data', 'mistake_scanner')
     if ($WithMaia) {
         & $python -c "import maia3,torch"
         if ($LASTEXITCODE -ne 0) { throw 'Run setup-windows.ps1 -WithMaia before building with Maia.' }
@@ -26,15 +27,18 @@ try {
     & $python -m PyInstaller @options src/mistake_scanner/__main__.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
 
-    Copy-Item README.md, THIRD_PARTY.md -Destination dist/SecondLook
-    Copy-Item scripts/requirements-windows.lock -Destination dist/SecondLook
-    & $python scripts/bundle-notices.py dist/SecondLook
+    $buildFolder = "dist/$appName"
+    Copy-Item README.md, THIRD_PARTY.md -Destination $buildFolder
+    Copy-Item scripts/requirements-windows.lock -Destination $buildFolder
+    & $python scripts/bundle-notices.py $buildFolder
     if ($LASTEXITCODE -ne 0) { throw 'Dependency notices could not be bundled.' }
-    $folder = "dist/SecondLook-v$version"
+    $folderName = "$appName-v$version"
+    $folder = "dist/$folderName"
     if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
-    Rename-Item -LiteralPath dist/SecondLook -NewName "SecondLook-v$version"
-    Compress-Archive -Path $folder -DestinationPath dist/SecondLook-windows-x64.zip -Force
-    Get-FileHash dist/SecondLook-windows-x64.zip -Algorithm SHA256
+    Rename-Item -LiteralPath $buildFolder -NewName $folderName
+    $archive = "dist/$folderName-windows-x64.zip"
+    Compress-Archive -Path $folder -DestinationPath $archive -Force
+    Get-FileHash $archive -Algorithm SHA256
 }
 finally {
     Pop-Location
