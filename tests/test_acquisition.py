@@ -6,7 +6,7 @@ import httpx
 import pytest
 import zstandard
 
-from mistake_scanner.acquisition import api_sources, archive_sources, open_pgn, parse_game_id, records
+from mistake_scanner.acquisition import api_sources, archive_sources, broadcast_source, open_pgn, parse_game_id, records
 from mistake_scanner.model import GameFilter, Source
 from mistake_scanner.network import IntegrityError, Network, fetch_file
 from conftest import SAMPLE
@@ -97,6 +97,46 @@ def test_api_endpoints_params_rate_limit_and_identity():
     assert int(calls[1].url.params["since"]) == 1735689600000
     assert calls[2].method == "POST" and calls[2].content == b"AbcD1234,abcd1234"
     assert calls[3].url.path == "/game/export/AbcD1234"
+
+
+def test_broadcast_links_export_finished_games_with_event_metadata():
+    base = "https://lichess.org/broadcast/test-open"
+    round_url = f"{base}/round-1/Round001"
+    board_url = f"{round_url}/Board001"
+    pgn = (SAMPLE.replace("Rated Rapid game", "Test Open")
+           .replace("https://lichess.org/AbcD1234", "London, England")
+           .replace('[TimeControl "600+5"]', f'[GameURL "{board_url}"]\n[BroadcastURL "{round_url}"]'))
+    ongoing = pgn.replace("Board001", "Board002").replace("1-0", "*")
+    another = pgn.replace("Board001", "Board003").replace("ExampleWhite", "Another Player")
+    payload = {"tour": {"name": "Test Open", "info": {"fideTC": "standard", "tc": "90 min + 30 sec"}},
+               "round": {"name": "Round 1"}, "games": [{"id": "Board001", "name": "Board 1"}]}
+
+    def handle(request):
+        if request.url.path in ("/api/broadcast/Tour0001", "/api/broadcast/-/-/Round001"):
+            return httpx.Response(200, json=payload)
+        assert request.url.path in ("/api/broadcast/Tour0001.pgn", "/api/broadcast/round/Round001.pgn")
+        assert request.url.params["clocks"] == "true"
+        return httpx.Response(200, text=pgn + ongoing + another)
+
+    network = mock_network(handle)
+    with network.client:
+        expected = [(f"{base}/Tour0001", "broadcast_tour", "Test Open", 2),
+                    (round_url, "broadcast_round", "Test Open · Round 1", 2),
+                    (f"{board_url}#10", "broadcast_round", "Test Open · Round 1 · Board 1", 1)]
+        for url, kind, name, count in expected:
+            source, title = broadcast_source(network, url)
+            assert source.kind == kind and title == name and not source.immutable
+            with open_pgn(source, network) as text:
+                items = list(records(text, GameFilter(speeds=("classical",), clocks=True), remote=True, broadcast=source))
+            assert items[1][2] == "filtered"
+            assert sum(reason == "selected" for _, _, reason in items) == count
+            game = items[0][1]
+            assert game["broadcast_url"] == board_url and game["site"] == "London, England"
+            assert game["lichess_id"] is None and game["rated"] is None
+            assert game["white_elo"] == 1843 and game["clocks"][0] == 603
+            assert game["time_control"] == "90 min + 30 sec" and game["event"] == "Test Open"
+        with pytest.raises(ValueError, match="public Lichess broadcast"):
+            broadcast_source(network, f"https://example.com/broadcast/test-open/Tour0001")
 
 
 def test_verified_range_download_and_checksum_failure(tmp_path):

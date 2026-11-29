@@ -2,13 +2,13 @@
 
 Second Look Chess is a standalone Windows x64 desktop application for finding chess mistakes in Lichess games. It streams games, records Stockfish analysis in a local SQLite library, and uses Maia 3 79M to rank verified mistakes by how likely a human at the relevant rating was to play them. Open a discovery to see its game, engine lines, and probabilities immediately.
 
-[**Download Second Look Chess v0.1.22 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.22/SecondLookChess-v0.1.22-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.22/SecondLookChess-Python-v0.1.22.zip) · [What changed in v0.1.22](CHANGELOG.md#v0122)
+[**Download Second Look Chess v0.1.23 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.23/SecondLookChess-v0.1.23-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.23/SecondLookChess-Python-v0.1.23.zip) · [What changed in v0.1.23](CHANGELOG.md#v0123)
 
-The Windows release includes the Maia CPU runtime. Extract the whole ZIP, open the `SecondLookChess-v0.1.22` folder, and launch `SecondLookChess.exe`. Use **Scanner → Download model** to fetch the verified checkpoint.
+The Windows release includes the Maia CPU runtime. Extract the whole ZIP, open the `SecondLookChess-v0.1.23` folder, and launch `SecondLookChess.exe`. Use **Scanner → Download model** to fetch the verified checkpoint.
 
 ## If Smart App Control blocks the Windows build
 
-Download the **Python edition**. Install **Python 3.12 x64** with the launcher from python.org, extract the ZIP, and open PowerShell in the extracted `SecondLookChess-Python-v0.1.22` folder. [Official Python 3.12 Windows installer](https://www.python.org/downloads/release/python-31210/)
+Download the **Python edition**. Install **Python 3.12 x64** with the launcher from python.org, extract the ZIP, and open PowerShell in the extracted `SecondLookChess-Python-v0.1.23` folder. [Official Python 3.12 Windows installer](https://www.python.org/downloads/release/python-31210/)
 
 ~~~powershell
 py -3.12 launch.py
@@ -46,6 +46,7 @@ Open **Help → Quick start** (F1) for help with setup, your first scan, and rea
 - **Batch several UTC days** lets you add multiple dates and set a game limit per day. Scanner opens each selected month once per batch and ends intake for a month when all its dates reach their quotas or the stream ends. The dashboard shows selected counts for each day. Pausing and reconnecting may replay earlier records while retaining the saved per-day counts.
 - For either date mode, enter an optional **UTC start time** window in `HH:MM`. For example, October 1 with `00:00` to `01:00` selects game starts in the first hour of that date. A batch uses the same window on each selected date. The end time is exclusive, and `24:00` includes the final minute. Games need a recorded UTC start time when this filter is active.
 - **Lichess API** exports public games by username, game IDs, or supported game URL. Username exports use supported date, rating-status, speed, opponent, color, and count parameters. The same local filters apply. Requests are serial and wait at least one minute after HTTP 429.
+- **Lichess tournament broadcasts** import finished over-the-board games. Choose this source in Scanner, paste a public tournament link for all rounds, a round link for that round, or a game link for one board, then click **Start scan**. The **Classical** time filter matches events Lichess labels **FIDE Standard**. Leave time categories unchecked to include unclassified broadcasts. The app keeps the published player ratings and clocks when available. To analyze a tournament missing from Lichess's catalog, get its PGN from the organizer and use **Local PGN files**. [Lichess broadcasts](https://lichess.org/broadcast) · [Broadcast PGN API](https://lichess.org/api#tag/broadcasts)
 - **Local files** accept multiple `.pgn` and `.pgn.zst` files, including monthly dumps downloaded earlier. The scanner uses standard chess. Missing metadata remains unknown.
 
 Streaming transfers the compressed data and parses complete PGN records incrementally. It can stop at the game limit without storing the archive or reading to its end. The official checksum is checked when a stream is consumed in full. For a full, verified file, enable **Download to managed archive cache**. The application checks Lichess's published SHA-256 before opening a saved archive and resumes partial HTTP downloads when the server accepts a byte range. The cache limit defaults to 1 GB and includes partial files. For monthly archives larger than the cap, leave managed caching off and stream the archive. If the limit is reached, clear unused files from the chosen cache's `lichess-monthly` folder or raise the limit. **Delete this archive after intake** removes a verified cached file after the scan has finished reading it or reached its game limit. [Lichess database](https://database.lichess.org/) · [Lichess API](https://lichess.org/api)
@@ -105,7 +106,7 @@ Run on Windows x64 from the repository:
 .\scripts\build-windows.ps1
 ~~~
 
-The build script uses a hash-locked dependency list, runs the test suite, and produces a versioned ZIP such as `dist\SecondLookChess-v0.1.22-windows-x64.zip`. Extract the entire directory and launch `SecondLookChess.exe`. This is an unsigned portable build. Keep the included runtime directory with the executable. For a larger bundle with the optional Maia CPU runtime, pass `-WithMaia` to **both** setup and build. The verified checkpoint is still downloaded separately. See [third-party notices](THIRD_PARTY.md) for distribution obligations.
+The build script uses a hash-locked dependency list, runs the test suite, and produces a versioned ZIP such as `dist\SecondLookChess-v0.1.23-windows-x64.zip`. Extract the entire directory and launch `SecondLookChess.exe`. This is an unsigned portable build. Keep the included runtime directory with the executable. For a larger bundle with the optional Maia CPU runtime, pass `-WithMaia` to **both** setup and build. The verified checkpoint is still downloaded separately. See [third-party notices](THIRD_PARTY.md) for distribution obligations.
 
 The Windows CI workflow builds the portable bundle on standard runs. Its manual options exercise the live Windows engine downloader and separately build an official revision on an isolated MSYS2 toolchain. Run automated tests locally with `.\.venv\Scripts\python.exe -m pytest -q`. Set `STOCKFISH_EXE` to run real UCI and depth-20 tests, `MAIA_CHECKPOINT` to run real Maia inference tests, `STOCKFISH_WINDOWS_ZIP` to inspect an official package's x64 executable, and `LIVE_LICHESS=1` for bounded live public acquisition tests. These integration checks are skipped when their inputs are absent.
 
@@ -114,6 +115,7 @@ The Windows CI workflow builds the portable bundle on standard runs. Its manual 
 ~~~powershell
 .\.venv\Scripts\python.exe -m mistake_scanner scan --pgn C:\games\sample.pgn --engine C:\engines\stockfish.exe --limit 50
 .\.venv\Scripts\python.exe -m mistake_scanner scan --archive 2025-01 2025-01 --min-rating 1600 --max-rating 1800 --speed rapid --limit 50
+.\.venv\Scripts\python.exe -m mistake_scanner scan --broadcast https://lichess.org/broadcast/fide-world-chess-championship-2026/game-5/ueVpeXxW --speed classical
 .\.venv\Scripts\python.exe -m mistake_scanner scans
 .\.venv\Scripts\python.exe -m mistake_scanner resume 1
 ~~~

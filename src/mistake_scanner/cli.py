@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from .acquisition import api_sources, archive_sources
+from .acquisition import api_sources, archive_sources, broadcast_source
 from .database import Library
 from .engines import EngineManager
 from .maia import CHECKPOINT_NAME, MaiaProcess, download_checkpoint
@@ -29,6 +29,7 @@ def parse(argv=None):
     inputs.add_argument("--user")
     inputs.add_argument("--ids")
     inputs.add_argument("--game")
+    inputs.add_argument("--broadcast", help="Public Lichess broadcast tournament, round, or game URL")
     scan.add_argument("--cache", type=Path)
     scan.add_argument("--max-cache-gib", default=100, type=int)
     scan.add_argument("--delete-cache", action="store_true")
@@ -183,6 +184,15 @@ def _main(args) -> int:
         try:
             sources = archive_sources(network, *args.archive, cache=args.cache,
                                       limit_bytes=args.max_cache_gib * 1024**3, delete_after=args.delete_cache)
+        finally:
+            network.close()
+    elif args.broadcast:
+        if args.rated:
+            raise ValueError("Omit --rated for broadcasts. Lichess does not report FIDE rating status for each game.")
+        network = Network()
+        try:
+            source, _ = broadcast_source(network, args.broadcast)
+            sources = [source]
         finally:
             network.close()
     else:

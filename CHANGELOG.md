@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.23
+
+- Scan finished games from a public Lichess tournament broadcast, a single round, or one board.
+- Filter and review broadcast games by the published FIDE time category and retain available ratings, clocks, and links to the original broadcast.
+
 ## v0.1.22
 
 - Renamed the app to Second Look Chess and added the version to its window title.

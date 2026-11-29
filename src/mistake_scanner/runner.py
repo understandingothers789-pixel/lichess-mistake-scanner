@@ -352,6 +352,7 @@ class Runner:
                     text, filters, start if source.immutable else 0, check,
                     remote=source.kind != "local", known_rated=source.rated,
                     days=remaining_days if wanted_days else None,
+                    broadcast=source if source.kind in ("broadcast_round", "broadcast_tour") else None,
                 ):
                     if game is None:
                         if reason != "replay" and index > start:

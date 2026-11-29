@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 
-from ..acquisition import api_sources, archive_months, archive_sources
+from ..acquisition import api_sources, archive_months, archive_sources, broadcast_source
 from ..maia import (CHECKPOINT_NAME, CHECKPOINT_SHA, CHECKPOINT_SIZE, MaiaProcess,
                     download_checkpoint, install_cpu_runtime, runtime_installed)
 
@@ -132,7 +132,7 @@ class ScannerView(QWidget):
         input_frame, inputs = self._form("Game source")
         config_layout.addWidget(input_frame)
         self.source = combo([("Lichess monthly archives", "archive"), ("Lichess API", "api"),
-                             ("Local PGN files", "local")])
+                             ("Local PGN files", "local"), ("Lichess tournament broadcasts", "broadcast")])
         inputs.addRow("Source", self.source)
         self.source_help = label("", "muted", wrap=True)
         inputs.addRow(self.source_help)
@@ -140,6 +140,7 @@ class ScannerView(QWidget):
             "archive": "Sample public rated games by date. For a small first scan, try a game URL or a PGN file.",
             "api": "Try one game URL, several game IDs, or a player’s public games.",
             "local": "Pick a PGN file you already have. The app reads it in place.",
+            "broadcast": "Analyze finished over-the-board games from a public tournament, round, or game link.",
         }
 
         def explain_source():
@@ -254,6 +255,19 @@ class ScannerView(QWidget):
         self.local_files = label("No files selected", "muted", wrap=True)
         layout.addWidget(self.local_files)
 
+        broadcast = QWidget()
+        self.modes.addWidget(broadcast)
+        form = QFormLayout(broadcast)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.broadcast_url = self._field("https://lichess.org/broadcast/…")
+        self.broadcast_url.setToolTip("Paste the address of a public Lichess broadcast, round, or individual board.")
+        form.addRow("Broadcast link", self.broadcast_url)
+        form.addRow(button("Browse Lichess broadcasts ↗",
+                           lambda: QDesktopServices.openUrl(QUrl("https://lichess.org/broadcast")),
+                           tip="Open Lichess’s broadcast catalog to find a tournament."))
+        form.addRow(label("Use the Classical filter for events Lichess labels as FIDE Standard. "
+                          "Leave time categories unchecked to include events without a category.", "muted", wrap=True))
+
         filter_frame, filters = self._form("Game filters")
         config_layout.addWidget(filter_frame)
         self.rating_min = spin(0, 0, 4000, "Any")
@@ -287,17 +301,20 @@ class ScannerView(QWidget):
                                ("Game limit", self.game_limit)):
             filters.addRow(title, control)
 
-        def show_filter_dates():
-            archive = self.source.currentData() == "archive"
+        def show_source_filters():
+            source = self.source.currentData()
+            archive = source == "archive"
             batch = archive and self.day_batch.isChecked()
             visible = not archive or not (self.single_day.isChecked() or batch)
             filters.setRowVisible(self.since, visible)
             filters.setRowVisible(self.until, visible)
             filters.setRowVisible(self.game_limit, not batch)
+            filters.setRowVisible(self.rated, source != "broadcast")
+            filters.labelForField(self.user).setText("Player name" if source == "broadcast" else "Player username")
 
-        self.single_day.toggled.connect(show_filter_dates)
-        self.day_batch.toggled.connect(show_filter_dates)
-        self.source.currentIndexChanged.connect(show_filter_dates)
+        self.single_day.toggled.connect(show_source_filters)
+        self.day_batch.toggled.connect(show_source_filters)
+        self.source.currentIndexChanged.connect(show_source_filters)
         filters.addRow(self.clocks)
         self.start_button = button("Start scan", self.start_scan, role="primary", tip="Read games from the selected source and analyze only those that pass your filters.")
         column_layout.addWidget(self.start_button)
@@ -568,7 +585,8 @@ class ScannerView(QWidget):
                     start, end = start or "00:00", end or "24:00"
             filters = GameFilter(
                 self.rating_min.value() or None, self.rating_max.value() or None, self.rating_mode.currentData(),
-                tuple(name for name, box in self.speeds.items() if box.isChecked()), self.rated.currentData(),
+                tuple(name for name, box in self.speeds.items() if box.isChecked()),
+                None if source == "broadcast" else self.rated.currentData(),
                 self.tc.text().strip(), days[0] if days else day or self.since.text().strip(),
                 days[-1] if days else day or self.until.text().strip(), self.opening.text().strip(),
                 self.eco.text().strip(), self.user.text().strip(), self.clocks.isChecked(),
@@ -614,6 +632,18 @@ class ScannerView(QWidget):
                 sources = api_sources(mode, value, filters, vs=self.api_opponent.text(),
                                       color=self.api_color.currentData(), max=self.api_max.value())
                 create(sources, f"Lichess · {value}" if mode == "user" else "Lichess game export")
+            elif source == "broadcast":
+                url = self.broadcast_url.text()
+
+                def planned(_):
+                    network = Network()
+                    try:
+                        return broadcast_source(network, url)
+                    finally:
+                        network.close()
+
+                self.info.emit("Checking the Lichess broadcast link…")
+                self._launch(planned, lambda result: create([result[0]], result[1]), "Start broadcast scan")
             else:
                 if not self.files:
                     raise ValueError("Choose at least one PGN or PGN.ZST file.")

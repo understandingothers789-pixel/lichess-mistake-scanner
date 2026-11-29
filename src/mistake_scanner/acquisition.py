@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import re
 from contextlib import contextmanager
@@ -21,6 +22,8 @@ ARCHIVE_ROOT = "https://database.lichess.org"
 LICHESS = "https://lichess.org"
 ARCHIVE_FILE = re.compile(r"lichess_db_standard_rated_(\d{4}-(?:0[1-9]|1[0-2]))\.pgn\.zst")
 GAME_ID = re.compile(r"[A-Za-z0-9]{8}")
+BROADCAST_PATH = re.compile(r"/broadcast/[^/]+/([A-Za-z0-9]{8})|"
+                           r"/broadcast/[^/]+/[^/]+/([A-Za-z0-9]{8})(?:/([A-Za-z0-9]{8}))?")
 USER = re.compile(r"[A-Za-z0-9_-]{1,40}")
 STANDARD = {"standard", "chess", "normal", "from position"}
 PGN_LIMIT = 8 * 1024 * 1024
@@ -136,6 +139,46 @@ def api_sources(mode: str, value: str, filters: GameFilter, **options) -> list[S
     return [Source("api_ids", ",".join(ids[i:i + 300])) for i in range(0, len(ids), 300)]
 
 
+def _broadcast_ids(value: str) -> tuple[str | None, str | None, str | None]:
+    try:
+        url = urlsplit(value.strip())
+    except ValueError:
+        return None, None, None
+    if url.scheme == "https" and url.netloc.lower() in ("lichess.org", "www.lichess.org"):
+        match = BROADCAST_PATH.fullmatch(url.path.rstrip("/"))
+        if match:
+            return match.groups()
+    return None, None, None
+
+
+def broadcast_source(network: Network, value: str) -> tuple[Source, str]:
+    tour_id, round_id, board_id = _broadcast_ids(value)
+    if not (tour_id or round_id):
+        raise ValueError("Paste a public Lichess broadcast tournament, round, or game link.")
+    path = f"-/-/{round_id}" if round_id else tour_id
+    try:
+        payload = json.loads(network.bytes(f"{LICHESS}/api/broadcast/{path}"))
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403, 404):
+            raise ValueError("Lichess could not find this public broadcast. Check that the link opens on Lichess.") from exc
+        raise
+    tour = payload["tour"]
+    name = tour["name"]
+    if round_id:
+        name += f" · {payload['round']['name']}"
+    if board_id:
+        board = next((game for game in payload["games"] if game["id"] == board_id), None)
+        if board is None:
+            raise ValueError("This board was not found in the Lichess broadcast round.")
+        name += f" · {board['name']}"
+    info = tour.get("info", {})
+    category = info.get("fideTC")
+    speed = {"standard": "classical", "rapid": "rapid", "blitz": "blitz"}.get(category)
+    kind = "broadcast_round" if round_id else "broadcast_tour"
+    return Source(kind, round_id or tour_id, {"board_id": board_id, "speed": speed,
+                                             "time_control": info.get("tc")}), name
+
+
 def _cache_budget(destination: Path, limit: int) -> int:
     directory = destination.parent
     directory.mkdir(parents=True, exist_ok=True)
@@ -193,6 +236,12 @@ def open_pgn(source: Source, network: Network, progress=lambda *_: None, check=l
         headers["Content-Type"] = "text/plain"
     elif source.kind == "api_game":
         url = f"{LICHESS}/game/export/{source.locator}"
+    elif source.kind in ("broadcast_round", "broadcast_tour"):
+        if not GAME_ID.fullmatch(source.locator):
+            raise ValueError("Invalid Lichess broadcast ID.")
+        path = f"round/{source.locator}" if source.kind == "broadcast_round" else source.locator
+        url = f"{LICHESS}/api/broadcast/{path}.pgn"
+        query = {"clocks": "true"}
     else:
         raise ValueError(f"Unsupported game source: {source.kind}")
 
@@ -353,11 +402,12 @@ class RecordReader:
 
 
 def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, remote=False, known_rated=None,
-            days: set[str] | None = None):
+            days: set[str] | None = None, broadcast: Source | None = None):
     """Yield a record index and outcome for every complete imported PGN."""
     reader = RecordReader(text, check)
     index = 0
     use_calendar = days is not None or bool(filters.since or filters.until or filters.utc_start)
+    board_id = broadcast.params.get("board_id") if broadcast else None
 
     class FilteredBuilder(chess.pgn.GameBuilder):
         has_result = False
@@ -374,8 +424,20 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
                 day = _game_day(headers) if use_calendar else None
                 if use_calendar and not _matches_calendar(day, headers.get("UTCTime"), filters, days):
                     self.reason = "filtered"
+                elif board_id and _broadcast_ids(headers.get("GameURL", ""))[2] != board_id:
+                    self.reason = "filtered"
                 else:
                     self.meta = metadata(headers, known_rated, day=day)
+                    if broadcast:
+                        self.meta.update(speed=broadcast.params.get("speed"), rated=None, lichess_id=None)
+                        if not self.meta["time_control"]:
+                            self.meta["time_control"] = broadcast.params.get("time_control")
+                        for tag in ("GameURL", "BroadcastURL"):
+                            url = headers.get(tag, "")
+                            if _broadcast_ids(url)[1] is not None:
+                                self.meta["broadcast_url"] = url
+                                break
+                        self.meta["event"] = _known(headers.get("BroadcastName")) or _known(headers.get("Event"))
                     if not _matches_game(self.meta, filters):
                         self.reason = "filtered"
             if self.reason:
@@ -405,6 +467,9 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
             continue
         if game.errors or (remote and not complete):
             yield index, None, "malformed"
+            continue
+        if broadcast and game.headers.get("Result") not in ("1-0", "0-1", "1/2-1/2"):
+            yield index, None, "filtered"
             continue
         board = game.board()
         if board.chess960:

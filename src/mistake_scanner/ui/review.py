@@ -486,12 +486,17 @@ class Review(QWidget):
         self.branch, self.step = [], 0
         profile = self.scan["profile"]
         self.heading.setText(f"{self.game['white'] or 'White'}  vs  {self.game['black'] or 'Black'}")
-        metadata = [self.game["day"], (self.game["speed"] or "").capitalize(), time_control_label(self.game["time_control"]),
+        metadata = [self.game.get("event"), self.game["day"], (self.game["speed"] or "").capitalize(),
+                    time_control_label(self.game["time_control"]),
                     self.game["opening"], self.game["eco"], self.game["result"]]
         self.context.setText("  ·  ".join(str(value) for value in metadata if value))
         self.context.setToolTip(f"{profile.get('version', profile.get('name', 'Stockfish'))}\n"
                                 f"Commit {profile.get('commit') or 'unavailable'}\n"
                                 f"Executable SHA-256 {profile['sha256']}")
+        broadcast = self.game.get("broadcast_url")
+        self.open_source.setText("Lichess broadcast ↗" if broadcast else "Lichess game ↗")
+        self.open_source.setToolTip("Open this board or round on Lichess." if broadcast
+                                    else "Open the game at this move on Lichess.")
         self.refresh()
         self._save_review_position()
 
@@ -733,7 +738,8 @@ class Review(QWidget):
         self.previous_moment.setEnabled(bool(self.moments))
         self.next_moment.setEnabled(bool(self.moments))
         self.return_line.setVisible(bool(self.branch))
-        self.open_source.setVisible(bool(self.game and (self.game["site"] or "").startswith("https://lichess.org/")))
+        game = self.game or {}
+        self.open_source.setVisible(bool(game.get("broadcast_url") or (game.get("site") or "").startswith("https://lichess.org/")))
         self.reanalysis_button.setVisible(bool(self.game))
         self.export_button.setVisible(bool(self.game))
         self.bookmark.setEnabled(self.game is not None)
@@ -1140,7 +1146,12 @@ class Review(QWidget):
         dialog.exec()
 
     def _open_source(self):
-        if self.game and (self.game["site"] or "").startswith("https://lichess.org/"):
+        if not self.game:
+            return
+        broadcast = self.game.get("broadcast_url")
+        if broadcast:
+            QDesktopServices.openUrl(QUrl(broadcast))
+        elif (self.game["site"] or "").startswith("https://lichess.org/"):
             url = QUrl(self.game["site"])
             if self.ply:
                 url.setFragment(str(self.ply))
