@@ -19,6 +19,8 @@ LAST_LIGHT = QColor("#f5e67a")
 LAST_DARK = QColor("#ceba56")
 PIECE_ASSETS = Path(__file__).resolve().parent.parent / "assets" / "merida"
 CLOCK_HEIGHT = 30
+EVAL_WIDTH = 22
+EVAL_GAP = 6
 
 
 def clock_text(seconds: float | None) -> str:
@@ -77,7 +79,7 @@ class BoardWidget(QWidget):
         self.update()
 
     def _geometry(self) -> tuple[QRectF, float]:
-        gutter = 0 if self.miniature else 34
+        gutter = 0 if self.miniature else EVAL_WIDTH + EVAL_GAP
         reserved = 2 * CLOCK_HEIGHT if self.clocks is not None else 0
         length = max(0, min(self.width() - gutter, self.height() - reserved)) // 8 * 8
         return QRectF((self.width() - length - gutter) / 2, (self.height() - length) / 2,
@@ -200,27 +202,43 @@ class BoardWidget(QWidget):
         painter.drawPolygon(QPolygonF([tip, base + normal * block * 0.18, base - normal * block * 0.18]))
 
     def _evaluation(self, painter, board):
-        area = QRectF(board.right() + 9, board.y(), 24, board.height())
+        area = QRectF(board.right() + EVAL_GAP, board.y(), EVAL_WIDTH, board.height())
+        white, black = QColor("#eeeae1"), QColor("#343434")
+        top_color, bottom_color = (white, black) if self.flip else (black, white)
         score = self.score
-        value = 0 if score is None else score.winner * 1.0 if score.mate is not None else math.tanh((score.cp or 0) / 430)
-        portion = 0.5 + value * 0.46
-        if self.flip:
-            portion = 1 - portion
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#18222e") if not self.flip else QColor("#e3e9d3"))
-        painter.drawRoundedRect(area, 4, 4)
-        bottom = QRectF(area.x(), area.bottom() - area.height() * portion, area.width(), area.height() * portion)
-        painter.setBrush(QColor("#e3e9d3") if not self.flip else QColor("#18222e"))
-        painter.drawRoundedRect(bottom, 3, 3)
+        if score is None:
+            edge, text = 0.0, "—"
+        elif score.mate is not None:
+            edge, text = float(score.winner), f"M{score.mate}"
+        else:
+            cp = score.cp or 0
+            edge, text = math.tanh(cp * 0.002), f"{abs(cp) / 100:.1f}"
+
+        bottom_edge = -edge if self.flip else edge
+        fraction = (1 + bottom_edge) / 2
+        split = area.bottom() - area.height() * fraction
+
+        painter.fillRect(area, top_color)
+        painter.fillRect(QRectF(area.x(), split, area.width(), area.bottom() - split), bottom_color)
+        # Keep the equality mark visible on the part of the bar that covers the midpoint.
+        center = area.center().y()
+        marker = QColor("#1a1a1a" if (center >= split) != self.flip else "#fafafa")
+        marker.setAlpha(115)
+        painter.setPen(QPen(marker, 1))
+        painter.drawLine(QPointF(area.left(), center), QPointF(area.left() + 5, center))
+
         font = QFont(self.font())
-        font.setPixelSize(10)
         font.setBold(True)
+        font.setPixelSize(10)
         painter.setFont(font)
-        painter.setPen(QColor("#1b2633") if not self.flip else QColor("#e3e9d3"))
-        value_text = "—"
-        if score:
-            value_text = f"M{score.mate}" if score.mate is not None else f"{abs(score.cp or 0)/100:.1f}"
-        painter.drawText(bottom.adjusted(0, 0, 0, -5), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter, value_text)
+        while painter.fontMetrics().horizontalAdvance(text) > area.width() - 3 and font.pixelSize() > 7:
+            font.setPixelSize(font.pixelSize() - 1)
+            painter.setFont(font)
+        label_at_bottom = bottom_edge >= 0
+        label_bg = bottom_color if label_at_bottom else top_color
+        painter.setPen(black if label_bg == white else white)
+        align = Qt.AlignmentFlag.AlignBottom if label_at_bottom else Qt.AlignmentFlag.AlignTop
+        painter.drawText(area.adjusted(0, 4, 0, -4), align | Qt.AlignmentFlag.AlignHCenter, text)
 
     def wheelEvent(self, event):
         steps = None if self.miniature else self.move_wheel.consume(event)

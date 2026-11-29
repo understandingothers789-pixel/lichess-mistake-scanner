@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.19
+
+- Give the evaluation bar a slimmer two-tone design with a midpoint tick and put the score next to the side with the advantage.
+
 ## v0.1.18
 
 - The Games table shows **New**, **In progress**, **Fully viewed**, or **Done**. Fully viewed requires visiting every main-game position.
