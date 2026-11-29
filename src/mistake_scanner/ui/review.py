@@ -88,6 +88,16 @@ def _score_text(score, depth) -> str:
     return f"{score.display()} (d{depth})" if depth else f"{score.display()} (final position)"
 
 
+MOVE_MARKS = {
+    chess.pgn.NAG_GOOD_MOVE: "!", chess.pgn.NAG_MISTAKE: "?", chess.pgn.NAG_BRILLIANT_MOVE: "!!",
+    chess.pgn.NAG_BLUNDER: "??", chess.pgn.NAG_SPECULATIVE_MOVE: "!?", chess.pgn.NAG_DUBIOUS_MOVE: "?!",
+}
+
+
+def move_mark(nags):
+    return next((MOVE_MARKS[nag] for nag in sorted(nags) if nag in MOVE_MARKS), "")
+
+
 class Review(QWidget):
     reanalyze = Signal(int)
     open_library = Signal()
@@ -207,6 +217,9 @@ class Review(QWidget):
         self.top_player = label("♚  Black", "label")
         self.bottom_player = label("♚  White", "label")
         self.board = BoardWidget()
+        self.board.annotations_visible = library.setting("board_move_annotations", True)
+        self.move_marks = {}
+        self.branch_marks = {}
         self.board.setToolTip("Scroll down for the next move or up for the previous move. Click a piece and a destination to try a move.")
         self.board.move_played.connect(self._scratch)
         self.board.steps_requested.connect(self.advance)
@@ -519,9 +532,16 @@ class Review(QWidget):
         discovery = self.evaluations.get(ply)
         return (Score(**discovery["score"]), discovery["depth"]) if discovery else (None, None)
 
+    def show_board_annotations(self, visible):
+        self.board.annotations_visible = visible
+        self.library.set_setting("board_move_annotations", visible)
+        self.board.update()
+
     def _score_rows(self):
         self.moves.clear()
         self.score_items = {}
+        self.move_marks.clear()
+        self.branch_marks.clear()
         game = chess.pgn.read_game(io.StringIO(self.game["original"]))
         if not game:
             return
@@ -535,7 +555,8 @@ class Review(QWidget):
             col = 1 if board.turn else 3
             score = node.eval()
             row = QTreeWidgetItem([f"{board.fullmove_number}." if board.turn else f"{board.fullmove_number}…"])
-            row.setText(col, board.san_and_push(node.move))
+            mark = move_mark(node.nags)
+            row.setText(col, board.san_and_push(node.move) + mark)
             row.setForeground(col, QColor(MUTED))
             if score:
                 evaluation = Score.from_uci(score)
@@ -543,6 +564,8 @@ class Review(QWidget):
                 row.setForeground(col + 1, QColor(score_color(evaluation)))
             item.addChild(row)
             line = (*pv, node.move.uci())
+            if mark:
+                self.branch_marks[anchor, line] = mark
             depth = node.eval_depth()
             for column in (col, col + 1):
                 row.setData(column, Qt.ItemDataRole.UserRole, (anchor, line))
@@ -569,7 +592,10 @@ class Review(QWidget):
                 ) else "Mistake"
                 row.setForeground(col, QColor(AMBER))
             san = move_board.san(node.move)
-            row.setText(col, f"{san}  {'?!' if state == 'Candidate' else '?' if state else ''}".rstrip())
+            mark = move_mark(node.nags) or ("?!" if state == "Candidate" else "?" if state else "")
+            if mark:
+                self.move_marks[ply] = mark
+            row.setText(col, san + mark)
             row.setText(col + 1, score.display() if score else "—")
             row.setForeground(col + 1, QColor(score_color(score) if score else MUTED))
             for column in (col, col + 1):
@@ -689,7 +715,9 @@ class Review(QWidget):
                       else recorded_clocks(self.game, self.ply))
         self.position_eval.setText(score.display() if score else "—")
         self.position_eval.setToolTip(f"{score_source} · {_score_text(score, depth)} · White perspective" if score else "")
-        self.board.set_position(board, score, hint, clocks=clocks)
+        annotation = (self.branch_marks.get((self.ply, tuple(self.branch[:self.step])), "")
+                      if self.step else self.move_marks.get(self.ply, ""))
+        self.board.set_position(board, score, hint, clocks=clocks, annotation=annotation)
         self.graph.set_ply(self.ply)
         self.all_policy.setEnabled(policy is not None and bool(policy))
         self.occurrences.setEnabled(bool(self.game))

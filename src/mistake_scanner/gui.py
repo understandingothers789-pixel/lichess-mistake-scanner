@@ -105,6 +105,11 @@ class Window(QMainWindow):
         for dock in (self.review.chart_dock, self.review.engine_dock, self.review.score_dock, self.review.moment_dock):
             menu.addAction(dock.toggleViewAction())
         menu.addAction("Reset analysis layout", self.review.reset_layout)
+        menu.addSeparator()
+        self.board_annotations = menu.addAction("Show move annotations on board")
+        self.board_annotations.setCheckable(True)
+        self.board_annotations.setChecked(self.review.board.annotations_visible)
+        self.board_annotations.toggled.connect(self.review.show_board_annotations)
         navigation = self.menuBar().addMenu("Navigate")
         for title, shortcut, callback in (
             ("Previous move", "Left", lambda: self.review.advance(-1)),

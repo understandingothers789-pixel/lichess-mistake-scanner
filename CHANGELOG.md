@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.17
+
+- Show move annotations in the upper-right corner of the destination square by default. Turn badges off under **View → Show move annotations on board** while keeping them in the game score.
+- Display imported PGN annotations such as `!!`, `??`, and `!?` in the game score and on the board.
+
 ## v0.1.16
 
 - Speed up Library pages by loading summaries and using saved positions for move notation. Preserve selected games and findings when results refresh.

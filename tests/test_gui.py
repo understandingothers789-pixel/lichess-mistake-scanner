@@ -33,6 +33,7 @@ def pump(app, ready, timeout=12):
 def test_full_information_navigation_and_scanner_stay_responsive(tmp_path, pgn, fake_profile):
     app = QApplication.instance() or QApplication([])
     style_application(app)
+    pgn.write_text(SAMPLE.replace("e4 {", "e4! (1. d4!! d5) {").replace("Nf6 4.", "Nf6?? 4."), encoding="utf-8")
     database = Library(tmp_path / "library.sqlite3")
     database.set_setting("rules", asdict(SearchSettings(workers=1, first_move=1)))
     database.save_engine(fake_profile)
@@ -113,6 +114,14 @@ def test_full_information_navigation_and_scanner_stay_responsive(tmp_path, pgn, 
         QTest.mouseClick(review.after, Qt.MouseButton.LeftButton)
         assert review.ply == 6 and review.board.board.peek() == chess.Move.from_uci("g8f6")
         assert review.line_table.item(0, 0).text().startswith("Qxf7")
+        assert review.board.annotation == "??"
+        assert move_row.text(black_column).endswith("??")
+        assert window.board_annotations.isChecked()
+        window.board_annotations.trigger()
+        assert not review.board.annotations_visible and not window.library.setting("board_move_annotations")
+        assert move_row.text(black_column).endswith("??")
+        window.board_annotations.trigger()
+        assert review.board.annotations_visible
         point = review.line_table.visualItemRect(review.line_table.item(0, 0)).center()
         viewport = review.line_table.viewport()
         hover = QMouseEvent(QEvent.Type.MouseMove, QPointF(point), QPointF(viewport.mapToGlobal(point)),
@@ -140,6 +149,11 @@ def test_full_information_navigation_and_scanner_stay_responsive(tmp_path, pgn, 
         origin = graph._chart().topLeft()
         QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=QPoint(round(origin.x()), round(origin.y() + 8)))
         assert review.ply == 0
+        assert review.board.annotation == ""
+        alternate = review.score_items[0][0].child(0)
+        review._score_clicked(alternate, 1)
+        assert review.board.annotation == "!!" and alternate.text(1) == "d4!!"
+        review.leave_variation()
         board = review.board
         assert board.clocks == {chess.WHITE: 600, chess.BLACK: 600}
         assert len(board.pieces) == 12 and all(piece.isValid() for piece in board.pieces.values())
@@ -148,7 +162,7 @@ def test_full_information_navigation_and_scanner_stay_responsive(tmp_path, pgn, 
         e4 = board._square(chess.E4, bounds, size).center().toPoint()
         QTest.mouseClick(board, Qt.MouseButton.LeftButton, pos=e2)
         QTest.mouseClick(board, Qt.MouseButton.LeftButton, pos=e4)
-        assert review.ply == 1
+        assert review.ply == 1 and board.annotation == "!"
         assert board.clocks == {chess.WHITE: 603, chess.BLACK: 600}
         assert review.open_source.isVisible()
         QTest.mouseClick(review.live_button, Qt.MouseButton.LeftButton)

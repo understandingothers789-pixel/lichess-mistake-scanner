@@ -46,6 +46,8 @@ class BoardWidget(QWidget):
         self.score = None
         self.hint = None
         self.arrows = set()
+        self.annotation = ""
+        self.annotations_visible = True
         self.setMouseTracking(True)
         if not miniature:
             self.setMinimumSize(322, 288)
@@ -61,11 +63,12 @@ class BoardWidget(QWidget):
         return QSize(602, 568)
 
     def set_position(self, board: chess.Board, score: Score | None, hint: str | None = None,
-                     *, clocks: dict[chess.Color, float | None] | None = None):
+                     *, clocks: dict[chess.Color, float | None] | None = None, annotation: str = ""):
         if (self.board.fen() != board.fen() or self.board.move_stack != board.move_stack):
             self.selected = None
             self.arrows.clear()
         self.board, self.score, self.hint, self.clocks = board, score, hint, clocks
+        self.annotation = annotation
         self.update()
 
     def toggle(self):
@@ -137,10 +140,29 @@ class BoardWidget(QWidget):
         if self.hint:
             move = chess.Move.from_uci(self.hint)
             self._arrow(painter, rect, block, move.from_square, move.to_square, QColor("#ba7c48"))
+        if last and self.annotation and self.annotations_visible:
+            self._paint_annotation(painter, self._square(last.to_square, rect, block))
         if not self.miniature:
             self._evaluation(painter, rect)
         if self.clocks is not None:
             self._paint_clocks(painter, rect)
+
+    def _paint_annotation(self, painter: QPainter, square: QRectF):
+        size = square.width()
+        font = QFont(self.font())
+        font.setBold(True)
+        font.setPixelSize(max(9, round(size * 0.25)))
+        painter.setFont(font)
+        width = max(size * 0.36, painter.fontMetrics().horizontalAdvance(self.annotation) + size * 0.16)
+        height = max(painter.fontMetrics().height() + 2, size * 0.38)
+        inset = max(1.0, size * 0.04)
+        badge = QRectF(square.right() - width - inset, square.top() + inset, width, height)
+        color = {"!": "#276947", "!!": "#167060", "!?": "#266286", "?!": "#8a591b",
+                 "?": "#9a4523", "??": "#a93249"}[self.annotation]
+        painter.setPen(QPen(QColor("#fff3de"), max(1.0, size * 0.025)))
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(badge, height / 2, height / 2)
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self.annotation)
 
     def _paint_clocks(self, painter, rect):
         font = QFont(self.font())

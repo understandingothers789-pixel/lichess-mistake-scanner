@@ -2,7 +2,7 @@
 
 Second Look is a standalone Windows x64 desktop application for finding chess mistakes in Lichess games. It streams games, records Stockfish analysis in a local SQLite library, and uses Maia 3 79M to rank verified mistakes by how likely a human at the relevant rating was to play them. Open a discovery to see its game, engine lines, and probabilities immediately.
 
-[**Download Second Look v0.1.16 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.16/SecondLook-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.16/SecondLook-Python.zip) · [What changed in v0.1.16](CHANGELOG.md#v0116)
+[**Download Second Look v0.1.17 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.17/SecondLook-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.17/SecondLook-Python.zip) · [What changed in v0.1.17](CHANGELOG.md#v0117)
 
 The Windows release includes the Maia CPU runtime. Extract the whole ZIP, launch SecondLook.exe, then use **Scanner → Download model** to fetch the verified checkpoint.
 
@@ -56,6 +56,7 @@ The **Source intake** bar tracks reading or downloading games. Stockfish and Mai
 
 - **Live Stockfish** analyzes the board position and follows navigation, including side variations. It uses the selected engine and shows the lines and depth reached in a short search. **Lichess game ↗** opens the current game position in your browser.
 - **Reanalyze** queues a new scan of the saved game with the selected engine and current settings. Both results remain in the library.
+- Move annotations such as `!`, `??`, and `?!` appear on the destination square and in the game score. Turn off **View → Show move annotations on board** to hide the board badges.
 - In **Game score**, White and Black share a numbered row. Click either side to jump to its position. Hover a move or evaluation to see its search depth and finding. Original PGN variations appear underneath their branch points. Click the **evaluation graph** to seek through the game, or use **Previous/Next Moment** to jump between findings.
 - Select any move in the **Game score** and use **Before move** and **After move** to inspect its positions. **Compare move** runs a fresh Stockfish search for the best move, the move played, and the resulting position. The panel shows saved and live evaluations separately with their search depths.
 - **Scan decision** explains the saved result for the selected move, including candidates rejected at verification. New scans also save the reason when a move is screened out. Older scans can show a verification decision where one was saved.
