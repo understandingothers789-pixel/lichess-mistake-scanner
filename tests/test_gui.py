@@ -291,6 +291,21 @@ def test_first_run_storage_and_filtered_review_across_games(tmp_path, pgn, fake_
         pump(app, lambda: browser.fetch is None and browser.game_table.item(0, 9).text() == "Fully viewed")
         assert browser.game_table.item(0, 10).checkState() == Qt.CheckState.Unchecked
         assert browser.game_table.item(1, 9).text() == "New"
+        browser.game_sort.setCurrentIndex(browser.game_sort.findData("white"))
+        pump(app, lambda: browser.fetch is None and browser.rows[0]["white"] == "ExampleWhite")
+        first, second = [item["id"] for item in browser.rows]
+        browser.game_table.selectRow(0)
+        browser.open.click()
+        window.review.next_game.click()
+        pump(app, lambda: window.game_step_task is None and window.review.game["scan_game"] == second)
+        assert not window.library.game(first)["reviewed"]
+        window.review.next_game.click()
+        pump(app, lambda: window.game_step_task is None)
+        assert window.review.game["scan_game"] == second
+        window.review.previous_game.click()
+        pump(app, lambda: window.game_step_task is None and window.review.game["scan_game"] == first)
+        window.show_page(1)
+
         browser.tabs.setCurrentIndex(0)
         browser.grouped.setChecked(True)
         pump(app, lambda: browser.fetch is None and browser.group_table.rowCount() == 1)

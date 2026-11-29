@@ -35,6 +35,7 @@ class Window(QMainWindow):
         self.review_ids = ()
         self.review_kind = ""
         self.review_index = 0
+        self.game_step_task = None
         self.shutdown = None
         self.allowed_to_close = False
         self.close_requested = False
@@ -93,6 +94,7 @@ class Window(QMainWindow):
         self.review.review_next.connect(self._mark_reviewed_next)
         self.review.review_stop.connect(self._stop_review)
         self.review.position_opened.connect(self._open_position)
+        self.review.game_step.connect(self._step_game)
         self.review.reanalyze.connect(self.reanalyze_game)
         self.scanner.request_engines.connect(self.engines)
 
@@ -187,6 +189,41 @@ class Window(QMainWindow):
     def _open_position(self, scan_game: int, ply: int):
         self._stop_review()
         self._show_game(scan_game, ply=ply)
+
+    def _step_game(self, direction):
+        if self.game_step_task is not None or not self.review.game:
+            return
+        current = self.review.game["scan_game"]
+        options = self.browser.game_options()
+        self.review.previous_game.setEnabled(False)
+        self.review.next_game.setEnabled(False)
+
+        def lookup(_):
+            try:
+                return self.library.adjacent_game(current, direction, options)
+            finally:
+                self.library.close_thread()
+
+        def open_neighbor(identity):
+            if self.pages.currentIndex() != 0 or self.review.game["scan_game"] != current:
+                return
+            if identity is None:
+                side = "previous" if direction < 0 else "next"
+                self.show_status(f"No {side} game in the current Games filters and sort order.")
+            else:
+                self.open_game(identity, None)
+
+        def done():
+            self.game_step_task = None
+            self.review.previous_game.setEnabled(True)
+            self.review.next_game.setEnabled(True)
+            task.deleteLater()
+
+        task = self.game_step_task = Task(lookup, self)
+        task.succeeded.connect(open_neighbor)
+        task.failed.connect(self.show_status)
+        task.finished.connect(done)
+        task.start()
 
     def _show_game(self, scan_game: int, moment=None, *, ply=None):
         self.review.load(scan_game, moment, ply=ply)

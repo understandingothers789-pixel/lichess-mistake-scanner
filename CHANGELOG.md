@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.20
+
+- Open the previous or next game from Analysis using the Library’s current Games filters and sort order. Navigation leaves each game’s Done status as it was.
+
 ## v0.1.19
 
 - Give the evaluation bar a slimmer two-tone design with a midpoint tick and put the score next to the side with the advantage.

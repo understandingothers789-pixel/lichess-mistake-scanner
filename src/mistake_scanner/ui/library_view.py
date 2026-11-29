@@ -229,20 +229,25 @@ class LibraryView(QWidget):
         self.page = max(0, self.page + delta)
         self.refresh(force=True)
 
-    def _params(self):
+    def _time_filters(self):
         text = self.time_filter.currentText().strip()
         choice = self.time_filter.findText(text)
         exact = self.time_filter.itemData(choice) if choice >= 0 else text
-        time_filters = {"speed": self.speed_filter.currentData(), "time_control": exact}
+        return {"speed": self.speed_filter.currentData(), "time_control": exact}
+
+    def game_options(self):
+        return {
+            **self._time_filters(),
+            "query": self.game_search.text().strip(), "bookmarks": self.bookmarks.isChecked(),
+            "sort": self.game_sort.currentData(),
+        }
+
+    def _params(self):
         if self.tabs.currentIndex() == 1:
-            return self.library.game_page, {
-                **time_filters,
-                "query": self.game_search.text().strip(), "bookmarks": self.bookmarks.isChecked(),
-                "sort": self.game_sort.currentData(),
-            }
+            return self.library.game_page, self.game_options()
         upper, lower = self.clock.currentData()
         options = {
-            **time_filters,
+            **self._time_filters(),
             "query": self.search.text().strip(), "sort": self.sort.currentData(), "review": self.review.currentData(),
             "clock": upper, "clock_min": lower, "eco": self.eco.text().strip(), "pending": self.pending.isChecked(),
         }

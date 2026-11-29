@@ -656,6 +656,17 @@ class Library:
             {source} ORDER BY {order} LIMIT ? OFFSET ?
         """, [*args, limit, offset])]
 
+    def adjacent_game(self, current: int, direction: int, options: dict) -> int | None:
+        source, args, order = self._game_query(**options)
+        neighbor = "LAG" if direction < 0 else "LEAD"
+        row = self.connection().execute(f"""
+            SELECT neighbor FROM (
+                SELECT scan_games.id, {neighbor}(scan_games.id) OVER (ORDER BY {order}) AS neighbor
+                {source}
+            ) WHERE id=?
+        """, [*args, current]).fetchone()
+        return row[0] if row else None
+
     def review_ids(self, kind: str, options: dict) -> array:
         if kind == "games":
             source, args, order = self._game_query(**options)

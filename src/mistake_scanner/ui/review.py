@@ -105,6 +105,7 @@ class Review(QWidget):
     review_next = Signal()
     review_stop = Signal()
     position_opened = Signal(int, int)
+    game_step = Signal(int)
     info = Signal(str)
 
     def __init__(self, library, runner, parent=None):
@@ -227,6 +228,12 @@ class Review(QWidget):
         board_layout.addWidget(self.board, 1)
         lower = QHBoxLayout()
         lower.addWidget(self.bottom_player, 1)
+        self.previous_game = button("‹ Previous game", lambda: self.game_step.emit(-1),
+                                    tip="Open the previous game in the Library’s filtered Games order.")
+        self.next_game = button("Next game ›", lambda: self.game_step.emit(1),
+                                tip="Open the next game in the Library’s filtered Games order.")
+        lower.addWidget(self.previous_game)
+        lower.addWidget(self.next_game)
         self.board_position = label("Starting position", "muted")
         lower.addWidget(self.board_position)
         board_layout.addLayout(lower)
@@ -630,6 +637,8 @@ class Review(QWidget):
         self.welcome.setVisible(not has_board)
         self.workspace.setVisible(has_board)
         self.live_button.setVisible(has_board)
+        self.previous_game.setVisible(self.game is not None)
+        self.next_game.setVisible(self.game is not None)
         self.heading.setVisible(has_board)
         self.context.setVisible(self.game is not None)
         self.variation_preview.dismiss()
