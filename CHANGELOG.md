@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.21
+
+- Move the game navigation buttons above the Analysis board, away from the moment controls below.
+
 ## v0.1.20
 
 - Open the previous or next game from Analysis using the Library’s current Games filters and sort order. Navigation leaves each game’s Done status as it was.
