@@ -2,7 +2,7 @@
 
 Second Look is a standalone Windows x64 desktop application for finding chess mistakes in Lichess games. It streams games, records Stockfish analysis in a local SQLite library, and uses Maia 3 79M to rank verified mistakes by how likely a human at the relevant rating was to play them. Open a discovery to see its game, engine lines, and probabilities immediately.
 
-[**Download Second Look v0.1.17 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.17/SecondLook-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.17/SecondLook-Python.zip) · [What changed in v0.1.17](CHANGELOG.md#v0117)
+[**Download Second Look v0.1.18 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.18/SecondLook-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.18/SecondLook-Python.zip) · [What changed in v0.1.18](CHANGELOG.md#v0118)
 
 The Windows release includes the Maia CPU runtime. Extract the whole ZIP, launch SecondLook.exe, then use **Scanner → Download model** to fetch the verified checkpoint.
 
@@ -65,6 +65,7 @@ The **Source intake** bar tracks reading or downloading games. Stockfish and Mai
 - **All Maia moves** shows the full legal-move distribution. **Position occurrences** shows empirical counts from analyzed games and links to their source positions. Bookmarks and the last selected position are saved.
 - **Library** filters both Games and Discoveries by time category and exact time control. Pick a duration already in the library, such as **15 min + 10 sec**, or type its PGN value, such as `900+10`.
 - In **Discoveries**, enable **Group by position and move** to see how often the move was played out of all recorded occurrences of the position in the library. Open a group to see its matching source games and their individual Maia probabilities.
+- In **Library → Games**, **Review progress** tracks the main-game positions you visit. Check **Done** to finish a review at any point, or clear it to see the underlying progress again.
 - Select **Review filtered results** from Games or Discoveries to open the first match in the current sort order. Use **Mark reviewed & next** to save your result and continue across games.
 - **Export** on an analysis supports original or annotated PGN, FEN, CSV, JSON, and puzzle positions with solutions. The library can export selected items or a filtered collection. Annotated PGN includes compatible evaluation comments, continuations, and engine identity.
 

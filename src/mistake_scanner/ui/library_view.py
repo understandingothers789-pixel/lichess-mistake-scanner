@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import chess
-from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -152,14 +152,19 @@ class LibraryView(QWidget):
         tools.addWidget(self.game_sort)
         tools.addWidget(self.bookmarks)
         game_layout.addLayout(tools)
-        self.game_table = table(["White", "Black", "Result", "Date", "Time", "Opening", "Mistakes", "Missed replies", "Status"],
+        self.game_table = table(["White", "Black", "Result", "Date", "Time", "Opening", "Mistakes", "Missed replies", "Status", "Review progress", "Done"],
                                 single=False)
         self.game_table.setAccessibleName("Analyzed games")
         for column in (0, 1, 5):
             self.game_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         for column, width in ((2, 65), (3, 104), (4, 156), (6, 82), (7, 114), (8, 115)):
             self.game_table.setColumnWidth(column, width)
+        self.game_table.setColumnWidth(9, 140)
+        self.game_table.setColumnWidth(10, 64)
+        self.game_table.horizontalHeaderItem(9).setToolTip("Progress through the main game. Fully viewed means every position was visited.")
+        self.game_table.horizontalHeaderItem(10).setToolTip("Mark a game done at any point or clear the check to continue reviewing.")
         self.game_table.cellDoubleClicked.connect(self._open)
+        self.game_table.cellChanged.connect(self._game_done_changed)
         game_layout.addWidget(self.game_table, 1)
 
         foot = QHBoxLayout()
@@ -349,7 +354,8 @@ class LibraryView(QWidget):
         populate = {"games": self._game_row, "moments": self._discovery_row,
                     "groups": self._group_row, "members": self._member_row}[view]
         for row, item in enumerate(rows):
-            populate(row, item)
+            with QSignalBlocker(actual):
+                populate(row, item)
             if item.get("id") in selected:
                 flags = QItemSelectionModel.SelectionFlag
                 actual.selectionModel().select(actual.model().index(row, 0), flags.Select | flags.Rows)
@@ -372,13 +378,33 @@ class LibraryView(QWidget):
         status = {"pending": "Discovery queued", "running": "Analyzing", "failed": "Discovery failed"}.get(item["analysis_state"])
         if status is None:
             status = f"{item['pending']} pending" if item["pending"] else "Analyzed"
-            if item["reviewed"]:
-                status += " · Reviewed"
+
         time = time_control_label(item["time_control"]) or (item["speed"] or "").capitalize()
+        seen, total = item["positions_seen"], item["positions_total"]
+        progress = ("Done" if item["reviewed"] else "Fully viewed" if total is not None and seen == total
+                    else "In progress" if seen or item["cursor"] else "New")
         values = (game, other, item["result"], item["day"], time or None,
                   item["opening"], item["moments"], item["missed"], status)
         for column, value in enumerate(values):
             self.game_table.setItem(row, column, cell(value, ACCENT if column == 6 else None, str(value) if value else None))
+        tip = f"{seen} of {total} main-game positions viewed." if total is not None else (
+            "An earlier review saved a position." if item["cursor"] else "Open this game to start tracking progress.")
+        self.game_table.setItem(row, 9, cell(progress, ACCENT if progress in ("Done", "Fully viewed") else None, tip))
+        done = cell("")
+        done.setFlags(done.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        done.setCheckState(Qt.CheckState.Checked if item["reviewed"] else Qt.CheckState.Unchecked)
+        done.setToolTip("Mark this game done or clear the check to continue reviewing.")
+        self.game_table.setItem(row, 10, done)
+
+    def _game_done_changed(self, row, column):
+        if column == 10 and self._result_view() == "games" and 0 <= row < len(self.rows):
+            item = self.rows[row]
+            done = self.game_table.item(row, column).checkState() == Qt.CheckState.Checked
+            self.library.review(item["id"], game=True, reviewed=done)
+            if self.fetch is not None:
+                self.fetch.finished.connect(lambda: self.refresh(force=True))
+            else:
+                self.refresh(force=True)
 
     def _discovery_row(self, row, item):
         board = move_position(item["position"], item["root"], item["ply"])
@@ -433,9 +459,11 @@ class LibraryView(QWidget):
         if row >= 0:
             self._open(row, 0)
 
-    def _open(self, row, _):
-        item = self.rows[row]
+    def _open(self, row, column):
         view = self._result_view()
+        if view == "games" and column == 10:
+            return
+        item = self.rows[row]
         if view == "games":
             self.opened.emit(item["id"], None)
         elif view == "groups":

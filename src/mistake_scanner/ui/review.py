@@ -484,9 +484,7 @@ class Review(QWidget):
                                 f"Commit {profile.get('commit') or 'unavailable'}\n"
                                 f"Executable SHA-256 {profile['sha256']}")
         self.refresh()
-        if moment_id or ply is not None:
-            self.library.review(scan_game, game=True, cursor=self.ply,
-                                cursor_moment=self.current["id"] if self.current else None)
+        self._save_review_position()
 
     def refresh(self):
         if not self.game:
@@ -944,7 +942,7 @@ class Review(QWidget):
         self.board.toggle()
         self._players()
 
-    def go(self, ply: int, moment=None, *, move_ply=None):
+    def go(self, ply: int, moment=None, *, move_ply=None, visit=True):
         if not self.game:
             return
         self.ply = max(0, min(ply, len(self.game["moves"])))
@@ -958,11 +956,16 @@ class Review(QWidget):
         self.move_ply = move_ply
         self.current = moment
         self.branch, self.step = [], 0
-        self.library.review(self.game["scan_game"], game=True, cursor=self.ply, cursor_moment=moment["id"] if moment else None)
+        self._save_review_position(visit=visit)
         if self.ply in self.score_items:
             self.moves.setCurrentItem(*self.score_items[self.ply])
         self._select_moment()
         self._render()
+
+    def _save_review_position(self, *, visit=True):
+        self.library.review(self.game["scan_game"], game=True, cursor=self.ply,
+                            cursor_moment=self.current["id"] if self.current else None,
+                            positions_total=len(self.game["moves"]) + 1 if visit else None)
 
     def _select_moment(self):
         if self.current in self.moments:
@@ -1012,7 +1015,7 @@ class Review(QWidget):
         if target is None:
             return
         ply, pv = target
-        self.go(ply, move_ply=ply or None)
+        self.go(ply, move_ply=ply or None, visit=not pv)
         if pv:
             self.branch, self.step = list(pv), len(pv)
             self._render()

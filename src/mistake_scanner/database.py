@@ -153,6 +153,13 @@ class Library:
         elif version != 4:
             raise RuntimeError(f"This application cannot open database schema version {version}.")
 
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS game_review_progress (
+                scan_game INTEGER PRIMARY KEY REFERENCES scan_games(id) ON DELETE CASCADE,
+                visited TEXT NOT NULL, positions_seen INTEGER NOT NULL, positions_total INTEGER NOT NULL
+            )
+        """)
+
     def connection(self) -> sqlite3.Connection:
         db = getattr(self.local, "db", None)
         if db is None:
@@ -512,14 +519,28 @@ class Library:
             WHERE occurrences.position=? LIMIT ?
         """, (position, limit))]
 
-    def review(self, identity: int, *, game: bool = False, **values) -> None:
+    def review(self, identity: int, *, game: bool = False, positions_total: int | None = None, **values) -> None:
         allowed = {"reviewed", "bookmarked", "cursor", "cursor_moment"} if game else {"reviewed", "bookmarked"}
         if not values or not values.keys() <= allowed:
             raise ValueError("Unknown review setting.")
+        ply = values.get("cursor")
+        if positions_total is not None and (not game or ply is None or not 0 <= ply < positions_total):
+            raise ValueError("Review position is outside the game.")
         table = "scan_games" if game else "mistakes"
         columns = ", ".join(f"{name}=?" for name in values)
         with self.transaction() as db:
             db.execute(f"UPDATE {table} SET {columns} WHERE id=?", (*values.values(), identity))
+            if positions_total is not None:
+                prior = db.execute("SELECT visited, positions_total FROM game_review_progress WHERE scan_game=?",
+                                   (identity,)).fetchone()
+                visited = int(prior["visited"], 16) if prior else 0
+                updated = visited | (1 << ply)
+                if prior is None or updated != visited or prior["positions_total"] != positions_total:
+                    db.execute("""
+                        INSERT INTO game_review_progress VALUES (?, ?, ?, ?)
+                        ON CONFLICT(scan_game) DO UPDATE SET visited=excluded.visited,
+                            positions_seen=excluded.positions_seen, positions_total=excluded.positions_total
+                    """, (identity, format(updated, "x"), updated.bit_count(), positions_total))
 
     def time_controls_since(self, last_game: int) -> tuple[int, set[str]]:
         db = self.connection()
@@ -559,6 +580,8 @@ class Library:
             SELECT scan_games.*, games.white, games.black, games.white_elo, games.black_elo,
                    games.result, games.day, games.speed, games.time_control, games.opening, games.eco,
                    jobs.state AS analysis_state,
+                   (SELECT positions_seen FROM game_review_progress WHERE scan_game=scan_games.id) AS positions_seen,
+                   (SELECT positions_total FROM game_review_progress WHERE scan_game=scan_games.id) AS positions_total,
                    (SELECT count(*) FROM mistakes WHERE scan_game=scan_games.id
                      AND state IN ('verified','awaiting_maia','complete')) AS moments,
                    (SELECT count(*) FROM mistakes WHERE scan_game=scan_games.id

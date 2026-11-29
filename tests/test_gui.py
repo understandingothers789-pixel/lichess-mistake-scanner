@@ -269,6 +269,29 @@ def test_first_run_storage_and_filtered_review_across_games(tmp_path, pgn, fake_
 
         window.show_page(1)
         browser = window.browser
+        browser.tabs.setCurrentIndex(1)
+        pump(app, lambda: browser.fetch is None and browser.game_table.rowCount() == 2)
+        assert [browser.game_table.item(row, 9).text() for row in range(2)] == ["New", "New"]
+        game_id = browser.rows[0]["id"]
+        browser.open.click()
+        window.review.go(7)
+        window.show_page(1)
+        pump(app, lambda: browser.fetch is None)
+        assert browser.game_table.item(0, 9).text() == "In progress"
+        assert browser.rows[0]["positions_seen"] == 2
+        browser.game_table.item(0, 10).setCheckState(Qt.CheckState.Checked)
+        pump(app, lambda: browser.game_table.item(0, 9).text() == "Done")
+        assert window.library.game(game_id)["reviewed"]
+        browser.game_table.item(0, 10).setCheckState(Qt.CheckState.Unchecked)
+        pump(app, lambda: browser.game_table.item(0, 9).text() == "In progress")
+        browser.open.click()
+        for ply in range(1, 7):
+            window.review.go(ply)
+        window.show_page(1)
+        pump(app, lambda: browser.fetch is None and browser.game_table.item(0, 9).text() == "Fully viewed")
+        assert browser.game_table.item(0, 10).checkState() == Qt.CheckState.Unchecked
+        assert browser.game_table.item(1, 9).text() == "New"
+        browser.tabs.setCurrentIndex(0)
         browser.grouped.setChecked(True)
         pump(app, lambda: browser.fetch is None and browser.group_table.rowCount() == 1)
         assert browser.group_table.item(0, 2).text() == "2 of 2"

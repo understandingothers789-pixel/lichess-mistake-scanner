@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.18
+
+- The Games table shows **New**, **In progress**, **Fully viewed**, or **Done**. Fully viewed requires visiting every main-game position.
+- Check **Done** in the Games table to finish a review early. Clearing the check shows the saved viewing progress again.
+
 ## v0.1.17
 
 - Show move annotations in the upper-right corner of the destination square by default. Turn badges off under **View → Show move annotations on board** while keeping them in the game score.
