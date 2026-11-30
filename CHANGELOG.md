@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.26
+
+- Rebuilt the Windows application using the version 22 packaging configuration, including all features through version 25.
+
 ## v0.1.25
 
 - Rebuilt the Windows and Python downloads with v0.1.25 in their filenames and extracted folders.
