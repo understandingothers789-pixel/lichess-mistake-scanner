@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.24
+
+- Added monthly Lichess broadcast archives as a source for analyzing finished tournament games across multiple events.
+- Preserved broadcast time-control text as published and kept recorded clocks and links to the original games.
+
 ## v0.1.23
 
 - Scan finished games from a public Lichess tournament broadcast, a single round, or one board.

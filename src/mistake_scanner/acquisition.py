@@ -20,7 +20,9 @@ from .network import CHUNK, ChunkReader, IntegrityError, Network, fetch_file
 
 ARCHIVE_ROOT = "https://database.lichess.org"
 LICHESS = "https://lichess.org"
-ARCHIVE_FILE = re.compile(r"lichess_db_standard_rated_(\d{4}-(?:0[1-9]|1[0-2]))\.pgn\.zst")
+ARCHIVE_PREFIXES = {"standard": "lichess_db_standard_rated", "broadcast": "lichess_db_broadcast"}
+ARCHIVE_MONTH = r"(\d{4}-(?:0[1-9]|1[0-2]))"
+ARCHIVE_FILE = re.compile(r"(?:" + "|".join(ARCHIVE_PREFIXES.values()) + rf")_{ARCHIVE_MONTH}\.pgn\.zst")
 GAME_ID = re.compile(r"[A-Za-z0-9]{8}")
 BROADCAST_PATH = re.compile(r"/broadcast/[^/]+/([A-Za-z0-9]{8})|"
                            r"/broadcast/[^/]+/[^/]+/([A-Za-z0-9]{8})(?:/([A-Za-z0-9]{8}))?")
@@ -30,20 +32,24 @@ PGN_LIMIT = 8 * 1024 * 1024
 LOG = logging.getLogger(__name__)
 
 
-def archive_months(network: Network) -> list[str]:
+def archive_months(network: Network, *, broadcast: bool = False) -> list[str]:
     page = network.bytes(ARCHIVE_ROOT).decode()
-    return sorted(set(ARCHIVE_FILE.findall(page)), reverse=True)
+    prefix = ARCHIVE_PREFIXES["broadcast" if broadcast else "standard"]
+    return sorted(set(re.findall(rf"{prefix}_{ARCHIVE_MONTH}\.pgn\.zst", page)), reverse=True)
 
 
 def archive_sources(
     network: Network, first: str, last: str, *, cache: Path | None = None,
     limit_bytes: int = 100 * 1024 ** 3, delete_after: bool = False,
-    days: tuple[str, ...] = (), daily_limit: int = 0,
+    days: tuple[str, ...] = (), daily_limit: int = 0, broadcast: bool = False,
 ) -> list[Source]:
     start, end = date.fromisoformat(first + "-01"), date.fromisoformat(last + "-01")
     if start > end:
         raise ValueError("First archive month is after the last month.")
-    months = [m for m in reversed(archive_months(network)) if first <= m <= last]
+    if broadcast and days:
+        raise ValueError("Choose broadcast archive months and use the game date filters for dates within them.")
+    section = "broadcast" if broadcast else "standard"
+    months = [m for m in reversed(archive_months(network, broadcast=broadcast)) if first <= m <= last]
     days_by_month: dict[str, list[str]] = {}
     for day in sorted({date.fromisoformat(day).isoformat() for day in days}):
         days_by_month.setdefault(day[:7], []).append(day)
@@ -55,9 +61,9 @@ def archive_sources(
             raise ValueError("Choose a positive game limit per day.")
         months = [month for month in months if month in days_by_month]
     if not months:
-        raise ValueError("No public standard-game archives match those months.")
+        raise ValueError(f"No public {'broadcast' if broadcast else 'standard-game'} archives match those months.")
     try:
-        checksum_text = network.bytes(f"{ARCHIVE_ROOT}/standard/sha256sums.txt").decode()
+        checksum_text = network.bytes(f"{ARCHIVE_ROOT}/{section}/sha256sums.txt").decode()
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code != 404 or cache is not None:
             raise
@@ -69,18 +75,20 @@ def archive_sources(
             sums[parts[1].lstrip("*")] = parts[0]
     sources = []
     for month in months:
-        name = f"lichess_db_standard_rated_{month}.pgn.zst"
+        name = f"{ARCHIVE_PREFIXES[section]}_{month}.pgn.zst"
         expected = sums.get(name)
         if cache is not None and not expected:
             raise IntegrityError(f"No official checksum is available for {month}. Try streaming this archive.")
         kind = "archive_cache" if cache is not None else "archive_stream"
         params = {"month": month, "sha256": expected}
+        if broadcast:
+            params["broadcast"] = True
         if days_by_month:
             params.update(days=days_by_month[month], daily_limit=daily_limit)
         if cache is not None:
             params.update(cache=str(cache.expanduser().resolve() / "lichess-monthly"),
                           limit_bytes=limit_bytes, delete_after=delete_after)
-        sources.append(Source(kind, f"{ARCHIVE_ROOT}/standard/{name}", params))
+        sources.append(Source(kind, f"{ARCHIVE_ROOT}/{section}/{name}", params))
     return sources
 
 
@@ -432,7 +440,7 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
                         self.meta.update(speed=broadcast.params.get("speed"), rated=None, lichess_id=None)
                         if not self.meta["time_control"]:
                             self.meta["time_control"] = broadcast.params.get("time_control")
-                        for tag in ("GameURL", "BroadcastURL"):
+                        for tag in ("GameURL", "BroadcastURL", "Site"):
                             url = headers.get(tag, "")
                             if _broadcast_ids(url)[1] is not None:
                                 self.meta["broadcast_url"] = url

@@ -542,12 +542,13 @@ class Library:
                             positions_seen=excluded.positions_seen, positions_total=excluded.positions_total
                     """, (identity, format(updated, "x"), updated.bit_count(), positions_total))
 
-    def time_controls_since(self, last_game: int) -> tuple[int, set[str]]:
+    def time_controls_since(self, last_game: int) -> tuple[int, dict[str, bool]]:
         db = self.connection()
         newest = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM games").fetchone()[0]
-        controls = {row[0] for row in db.execute("""
-            SELECT DISTINCT time_control FROM games
+        controls = {row[0]: bool(row[1]) for row in db.execute("""
+            SELECT time_control, MAX(json_type(payload, '$.event') IS NOT NULL) FROM games
             WHERE rowid>? AND rowid<=? AND time_control IS NOT NULL AND time_control!=''
+            GROUP BY time_control
         """, (last_game, newest))}
         return newest, controls
 
@@ -579,6 +580,7 @@ class Library:
         return [dict(row) for row in self.connection().execute(f"""
             SELECT scan_games.*, games.white, games.black, games.white_elo, games.black_elo,
                    games.result, games.day, games.speed, games.time_control, games.opening, games.eco,
+                   json_type(games.payload, '$.event') IS NOT NULL AS broadcast,
                    jobs.state AS analysis_state,
                    (SELECT positions_seen FROM game_review_progress WHERE scan_game=scan_games.id) AS positions_seen,
                    (SELECT positions_total FROM game_review_progress WHERE scan_game=scan_games.id) AS positions_total,

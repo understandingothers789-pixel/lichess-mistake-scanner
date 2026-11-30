@@ -109,9 +109,13 @@ class Source:
         return self.kind in ("local", "archive_stream", "archive_cache")
 
     @property
+    def is_broadcast(self) -> bool:
+        return self.kind in ("broadcast_round", "broadcast_tour") or self.params.get("broadcast") is True
+
+    @property
     def rated(self) -> bool | None:
         if self.kind in ("archive_stream", "archive_cache"):
-            return True
+            return None if self.is_broadcast else True
         if self.kind == "api_user" and self.params.get("rated") in ("true", "false"):
             return self.params["rated"] == "true"
         return None

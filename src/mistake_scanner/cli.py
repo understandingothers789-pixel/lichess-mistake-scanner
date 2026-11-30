@@ -30,6 +30,8 @@ def parse(argv=None):
     inputs.add_argument("--ids")
     inputs.add_argument("--game")
     inputs.add_argument("--broadcast", help="Public Lichess broadcast tournament, round, or game URL")
+    inputs.add_argument("--broadcast-archive", nargs=2, metavar=("FIRST_MONTH", "LAST_MONTH"),
+                        help="Monthly exports of official Lichess broadcasts")
     scan.add_argument("--cache", type=Path)
     scan.add_argument("--max-cache-gib", default=100, type=int)
     scan.add_argument("--delete-cache", action="store_true")
@@ -179,10 +181,13 @@ def _main(args) -> int:
 
     if args.pgn:
         sources = [Source.local(path) for path in args.pgn]
-    elif args.archive:
+    elif args.archive or args.broadcast_archive:
+        if args.broadcast_archive and (args.rated or args.speed):
+            raise ValueError("Omit --rated and --speed for monthly broadcast archives, which lack consistent categories.")
         network = Network()
         try:
-            sources = archive_sources(network, *args.archive, cache=args.cache,
+            sources = archive_sources(network, *(args.archive or args.broadcast_archive), cache=args.cache,
+                                      broadcast=bool(args.broadcast_archive),
                                       limit_bytes=args.max_cache_gib * 1024**3, delete_after=args.delete_cache)
         finally:
             network.close()

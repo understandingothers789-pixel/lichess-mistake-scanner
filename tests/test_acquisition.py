@@ -68,6 +68,37 @@ def test_discover_and_stream_archive_with_official_digest():
         assert imported[0][1]["lichess_id"] == "AbcD1234"
 
 
+def test_monthly_broadcast_archive_uses_its_own_catalog_and_finished_games(tmp_path):
+    filename = "lichess_db_broadcast_2025-02.pgn.zst"
+    url = "https://lichess.org/broadcast/test-open/round-1/Round001/Board001"
+    finished = (SAMPLE.replace("Rated Rapid game", "Test Open")
+                .replace("https://lichess.org/AbcD1234", url).replace("600+5", "90+30"))
+    payload = zstandard.ZstdCompressor().compress((finished + finished.replace("1-0", "*")).encode())
+
+    def handle(request):
+        if request.url.path == "/":
+            return httpx.Response(200, text=f"broadcast/{filename} standard/lichess_db_standard_rated_2025-01.pgn.zst")
+        if request.url.path == "/broadcast/sha256sums.txt":
+            return httpx.Response(200, text=f"{hashlib.sha256(payload).hexdigest()}  {filename}")
+        assert request.url.path == f"/broadcast/{filename}"
+        return httpx.Response(200, content=payload)
+
+    network = mock_network(handle)
+    with network.client:
+        assert archive_sources(network, "2025-01", "2025-02", broadcast=True)[0].locator.endswith(filename)
+        with pytest.raises(ValueError, match="No public broadcast archives"):
+            archive_sources(network, "2025-01", "2025-01", broadcast=True)
+        for cache in (None, tmp_path):
+            source = archive_sources(network, "2025-02", "2025-02", broadcast=True, cache=cache)[0]
+            assert source.immutable and source.is_broadcast and source.rated is None
+            filters = GameFilter(since="2025-01-20", until="2025-01-20", time_control="90+30")
+            with open_pgn(source, network) as text:
+                games = list(records(text, filters, remote=True, broadcast=source))
+            assert [reason for _, _, reason in games] == ["selected", "filtered"]
+            assert games[0][1]["broadcast_url"] == url and games[0][1]["event"] == "Test Open"
+            assert games[0][1]["time_control"] == "90+30" and games[0][1]["speed"] is None
+
+
 def test_api_endpoints_params_rate_limit_and_identity():
     calls, waits = [], []
 

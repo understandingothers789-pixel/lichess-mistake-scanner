@@ -44,7 +44,7 @@ class LibraryView(QWidget):
         self.last_signature = None
         self.active_group = None
         self.group_page = 0
-        self.time_controls = set()
+        self.time_controls = {}
         self.last_time_control_game = 0
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 12)
@@ -327,15 +327,17 @@ class LibraryView(QWidget):
         task.start()
 
     def _show_time_controls(self, controls):
-        if controls <= self.time_controls:
+        updates = {value: raw for value, raw in controls.items()
+                   if value not in self.time_controls or raw and not self.time_controls[value]}
+        if not updates:
             return
-        self.time_controls.update(controls)
+        self.time_controls.update(updates)
         with QSignalBlocker(self.time_filter):
             text = self.time_filter.currentText()
             self.time_filter.clear()
             self.time_filter.addItem("Any exact time", "")
             for value in sorted(self.time_controls, key=_time_order):
-                self.time_filter.addItem(time_control_label(value), value)
+                self.time_filter.addItem(value if self.time_controls[value] else time_control_label(value), value)
             self.time_filter.setEditText(text)
 
     def _show_results(self, view, page, fetched):
@@ -384,7 +386,8 @@ class LibraryView(QWidget):
         if status is None:
             status = f"{item['pending']} pending" if item["pending"] else "Analyzed"
 
-        time = time_control_label(item["time_control"]) or (item["speed"] or "").capitalize()
+        control = item["time_control"]
+        time = (control if item["broadcast"] else time_control_label(control)) or (item["speed"] or "").capitalize()
         seen, total = item["positions_seen"], item["positions_total"]
         progress = ("Done" if item["reviewed"] else "Fully viewed" if total is not None and seen == total
                     else "In progress" if seen or item["cursor"] else "New")

@@ -66,7 +66,7 @@ def recorded_clocks(game: dict, ply: int) -> dict[chess.Color, float | None]:
     """Reconstruct both clocks from the actual game at the selected mainline ply."""
     root = chess.Board(game["root"])
     base, separator, increment = (game.get("time_control") or "").partition("+")
-    starting_time = int(base) if (root.fen() == chess.STARTING_FEN and separator
+    starting_time = int(base) if ("event" not in game and root.fen() == chess.STARTING_FEN and separator
                                   and base.isdigit() and increment.isdigit()) else None
     clocks = {chess.WHITE: starting_time, chess.BLACK: starting_time}
     side = root.turn
@@ -486,8 +486,9 @@ class Review(QWidget):
         self.branch, self.step = [], 0
         profile = self.scan["profile"]
         self.heading.setText(f"{self.game['white'] or 'White'}  vs  {self.game['black'] or 'Black'}")
+        control = self.game["time_control"]
         metadata = [self.game.get("event"), self.game["day"], (self.game["speed"] or "").capitalize(),
-                    time_control_label(self.game["time_control"]),
+                    control if "event" in self.game else time_control_label(control),
                     self.game["opening"], self.game["eco"], self.game["result"]]
         self.context.setText("  ·  ".join(str(value) for value in metadata if value))
         self.context.setToolTip(f"{profile.get('version', profile.get('name', 'Stockfish'))}\n"

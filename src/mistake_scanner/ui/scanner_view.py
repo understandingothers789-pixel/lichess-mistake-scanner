@@ -132,7 +132,8 @@ class ScannerView(QWidget):
         input_frame, inputs = self._form("Game source")
         config_layout.addWidget(input_frame)
         self.source = combo([("Lichess monthly archives", "archive"), ("Lichess API", "api"),
-                             ("Local PGN files", "local"), ("Lichess tournament broadcasts", "broadcast")])
+                             ("Local PGN files", "local"), ("Lichess tournament broadcasts", "broadcast"),
+                             ("Monthly broadcast archives", "broadcast_archive")])
         inputs.addRow("Source", self.source)
         self.source_help = label("", "muted", wrap=True)
         inputs.addRow(self.source_help)
@@ -141,6 +142,7 @@ class ScannerView(QWidget):
             "api": "Try one game URL, several game IDs, or a player’s public games.",
             "local": "Pick a PGN file you already have. The app reads it in place.",
             "broadcast": "Analyze finished over-the-board games from a public tournament, round, or game link.",
+            "broadcast_archive": "Scan finished games from Lichess’s monthly collections of official broadcasts.",
         }
 
         def explain_source():
@@ -268,6 +270,23 @@ class ScannerView(QWidget):
         form.addRow(label("Use the Classical filter for events Lichess labels as FIDE Standard. "
                           "Leave time categories unchecked to include events without a category.", "muted", wrap=True))
 
+        broadcast_archive = QWidget()
+        self.modes.addWidget(broadcast_archive)
+        form = QFormLayout(broadcast_archive)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.broadcast_first = self._field("YYYY-MM", previous)
+        self.broadcast_last = self._field("Same as first month")
+        self.broadcast_first.setToolTip("Choose the first published archive month to read.")
+        self.broadcast_last.setToolTip("Leave blank to scan one archive month.")
+        form.addRow("First month", self.broadcast_first)
+        form.addRow("Last month", self.broadcast_last)
+        form.addRow(button("Browse available months", lambda: self._months(broadcast=True),
+                           tip="Find months with published Lichess broadcast archives."))
+        form.addRow(label("Reads the archive without saving a copy. The archive month can differ from a game’s date. "
+                          "Use the game date filters below for dates within the selected archives.", "muted", wrap=True))
+        form.addRow(label("Archives include games at different speeds and don’t provide a consistent time category.",
+                          "muted", wrap=True))
+
         filter_frame, filters = self._form("Game filters")
         config_layout.addWidget(filter_frame)
         self.rating_min = spin(0, 0, 4000, "Any")
@@ -279,12 +298,12 @@ class ScannerView(QWidget):
         filters.addRow("Rating range", ratings)
         self.rating_mode = combo([("Both players", "both"), ("Either player", "either")])
         filters.addRow("Rating applies to", self.rating_mode)
-        speed = QHBoxLayout()
+        speed_options = QHBoxLayout()
         self.speeds = {}
         for kind in SPEEDS:
             self.speeds[kind] = QCheckBox(kind.capitalize())
-            speed.addWidget(self.speeds[kind])
-        filters.addRow("Time categories", speed)
+            speed_options.addWidget(self.speeds[kind])
+        filters.addRow("Time categories", speed_options)
         self.rated = combo([("Any", None), ("Rated", True), ("Casual", False)])
         filters.addRow("Rated status", self.rated)
         self.tc = self._field("e.g. 600+5")
@@ -304,13 +323,15 @@ class ScannerView(QWidget):
         def show_source_filters():
             source = self.source.currentData()
             archive = source == "archive"
+            broadcast = source in ("broadcast", "broadcast_archive")
             batch = archive and self.day_batch.isChecked()
             visible = not archive or not (self.single_day.isChecked() or batch)
             filters.setRowVisible(self.since, visible)
             filters.setRowVisible(self.until, visible)
             filters.setRowVisible(self.game_limit, not batch)
-            filters.setRowVisible(self.rated, source != "broadcast")
-            filters.labelForField(self.user).setText("Player name" if source == "broadcast" else "Player username")
+            filters.setRowVisible(self.rated, not broadcast)
+            filters.setRowVisible(speed_options, source != "broadcast_archive")
+            filters.labelForField(self.user).setText("Player name" if broadcast else "Player username")
 
         self.single_day.toggled.connect(show_source_filters)
         self.day_batch.toggled.connect(show_source_filters)
@@ -539,24 +560,27 @@ class ScannerView(QWidget):
         self.task.deleteLater()
         self.task = None
 
-    def _months(self):
+    def _months(self, *, broadcast=False):
+        first_field, last_field = ((self.broadcast_first, self.broadcast_last) if broadcast
+                                   else (self.first_month, self.last_month))
+
         def load(_):
             network = Network()
             try:
-                return archive_months(network)
+                return archive_months(network, broadcast=broadcast)
             finally:
                 network.close()
 
         def show(months):
             if not months:
-                error(self, "Lichess archives", "No monthly standard-game archives were listed.")
+                error(self, "Lichess archives", "No matching monthly archives were listed.")
                 return
             first, ok = QInputDialog.getItem(self, "Archive months", "First month", months, 0, False)
             if ok:
                 last, ok = QInputDialog.getItem(self, "Archive months", "Last month", [m for m in months if m >= first], 0, False)
                 if ok:
-                    self.first_month.setText(first)
-                    self.last_month.setText(last)
+                    first_field.setText(first)
+                    last_field.setText(last)
 
         self._launch(load, show, "Lichess archives")
 
@@ -585,8 +609,8 @@ class ScannerView(QWidget):
                     start, end = start or "00:00", end or "24:00"
             filters = GameFilter(
                 self.rating_min.value() or None, self.rating_max.value() or None, self.rating_mode.currentData(),
-                tuple(name for name, box in self.speeds.items() if box.isChecked()),
-                None if source == "broadcast" else self.rated.currentData(),
+                () if source == "broadcast_archive" else tuple(name for name, box in self.speeds.items() if box.isChecked()),
+                None if source in ("broadcast", "broadcast_archive") else self.rated.currentData(),
                 self.tc.text().strip(), days[0] if days else day or self.since.text().strip(),
                 days[-1] if days else day or self.until.text().strip(), self.opening.text().strip(),
                 self.eco.text().strip(), self.user.text().strip(), self.clocks.isChecked(),
@@ -644,6 +668,21 @@ class ScannerView(QWidget):
 
                 self.info.emit("Checking the Lichess broadcast link…")
                 self._launch(planned, lambda result: create([result[0]], result[1]), "Start broadcast scan")
+            elif source == "broadcast_archive":
+                first = self.broadcast_first.text().strip()
+                last = self.broadcast_last.text().strip() or first
+
+                def planned(_):
+                    network = Network()
+                    try:
+                        return archive_sources(network, first, last, broadcast=True)
+                    finally:
+                        network.close()
+
+                months = first if first == last else f"{first}–{last}"
+                self.info.emit("Checking available broadcast archive months and checksums…")
+                self._launch(planned, lambda sources: create(sources, f"Broadcast archives · {months}"),
+                             "Start broadcast archive scan")
             else:
                 if not self.files:
                     raise ValueError("Choose at least one PGN or PGN.ZST file.")
