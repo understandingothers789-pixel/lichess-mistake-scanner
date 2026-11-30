@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.25
+
+- Rebuilt the Windows and Python downloads with v0.1.25 in their filenames and extracted folders.
+
 ## v0.1.24
 
 - Added monthly Lichess broadcast archives as a source for analyzing finished tournament games across multiple events.
