@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.27
+
+- Pieces follow the cursor while being dragged, and return to their original squares when a drag is canceled.
+
 ## v0.1.26
 
 - Rebuilt the Windows application using the version 22 packaging configuration, including all features through version 25.

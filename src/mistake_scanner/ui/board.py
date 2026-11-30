@@ -7,7 +7,7 @@ import chess
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QInputDialog, QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QSizePolicy, QToolTip, QWidget
 
 from ..model import Score
 from .theme import ACCENT, AMBER, BG, BORDER, MINT, MUTED, SURFACE
@@ -44,6 +44,8 @@ class BoardWidget(QWidget):
         self.flip = False
         self.selected = None
         self.press = None
+        self.press_point = None
+        self.drag_point = None
         self.right = None
         self.score = None
         self.hint = None
@@ -68,6 +70,7 @@ class BoardWidget(QWidget):
                      *, clocks: dict[chess.Color, float | None] | None = None, annotation: str = ""):
         if (self.board.fen() != board.fen() or self.board.move_stack != board.move_stack):
             self.selected = None
+            self.press = self.press_point = self.drag_point = None
             self.arrows.clear()
         self.board, self.score, self.hint, self.clocks = board, score, hint, clocks
         self.annotation = annotation
@@ -76,6 +79,7 @@ class BoardWidget(QWidget):
     def toggle(self):
         self.flip = not self.flip
         self.selected = None
+        self.press = self.press_point = self.drag_point = None
         self.update()
 
     def _geometry(self) -> tuple[QRectF, float]:
@@ -135,7 +139,7 @@ class BoardWidget(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(target)
                 painter.drawEllipse(area.center(), block * 0.125, block * 0.125)
-            if piece is not None:
+            if piece is not None and not (self.drag_point is not None and square == self.press):
                 self.pieces[piece.color, piece.piece_type].render(painter, area)
         for origin, target in self.arrows:
             self._arrow(painter, rect, block, origin, target, QColor("#306c52"))
@@ -148,6 +152,11 @@ class BoardWidget(QWidget):
             self._evaluation(painter, rect)
         if self.clocks is not None:
             self._paint_clocks(painter, rect)
+        if self.drag_point is not None:
+            piece = self.board.piece_at(self.press)
+            if piece is not None:
+                area = QRectF(self.drag_point.x() - block / 2, self.drag_point.y() - block / 2, block, block)
+                self.pieces[piece.color, piece.piece_type].render(painter, area)
 
     def _paint_annotation(self, painter: QPainter, square: QRectF):
         size = square.width()
@@ -259,6 +268,17 @@ class BoardWidget(QWidget):
             self.right = square
         elif event.button() == Qt.MouseButton.LeftButton:
             self.press = square
+            self.press_point = event.position() if square is not None else None
+            self.drag_point = None
+
+    def mouseMoveEvent(self, event):
+        if (self.press is not None and self.press_point is not None
+                and event.buttons() & Qt.MouseButton.LeftButton
+                and self.board.color_at(self.press) == self.board.turn):
+            if self.drag_point is not None or (event.position() - self.press_point).manhattanLength() >= QApplication.startDragDistance():
+                self.drag_point = event.position()
+                self.selected = self.press
+                self.update()
 
     def mouseReleaseEvent(self, event):
         square = self._at(event.position())
@@ -274,9 +294,16 @@ class BoardWidget(QWidget):
             self.right = None
             self.update()
             return
-        if event.button() != Qt.MouseButton.LeftButton or square is None:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
-        origin = self.press if self.press != square else self.selected
+        pressed = self.press
+        dragged = self.drag_point is not None
+        self.press = self.press_point = self.drag_point = None
+        if square is None:
+            self.selected = None
+            self.update()
+            return
+        origin = pressed if pressed != square else self.selected
         options = [m for m in self.board.legal_moves if m.from_square == origin and m.to_square == square]
         if options:
             move = options[0]
@@ -284,10 +311,13 @@ class BoardWidget(QWidget):
                 pieces = [chess.piece_name(m.promotion).capitalize() for m in options]
                 choice, ok = QInputDialog.getItem(self, "Promotion", "Promote to", pieces, 0, False)
                 if not ok:
+                    self.update()
                     return
                 move = options[pieces.index(choice)]
             self.selected = None
             self.move_played.emit(move.uci())
+        elif dragged:
+            self.selected = None
         elif self.board.color_at(square) == self.board.turn:
             self.selected = None if self.selected == square else square
         else:
