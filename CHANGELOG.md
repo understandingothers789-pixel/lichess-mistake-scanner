@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.29
+
+- Added filters in Shorts Ideas for only moves that save the game, tempting mistakes, three plausible moves, and best moves that Maia rates as rarer at 2600 than at 1600.
+- Show the moves and estimates behind each match and open the position before the move.
+
 ## v0.1.28
 
 - Added an optional shorts search for clear Stockfish best moves with a Maia 2600 probability below 1%.

@@ -59,7 +59,7 @@ class LibraryView(QWidget):
         self.export_selected = button("Export selected", lambda: self._export(False), tip="Save the highlighted games or findings to a file.")
         self.export_filtered = button("Export filtered collection", lambda: self._export(True), tip="Save every match for the current filters, including other pages.")
         heading.addWidget(button("Shorts ideas", self._shorts_dialog,
-                                 tip="Find Stockfish’s rare best moves from scans with Find shorts ideas enabled."))
+                                 tip="Browse short video ideas from scans with Find shorts ideas enabled."))
         heading.addWidget(self.export_selected)
         heading.addWidget(self.export_filtered)
         outer.addLayout(heading)
@@ -465,14 +465,26 @@ class LibraryView(QWidget):
     def _shorts_dialog(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("Shorts ideas")
-        dialog.resize(890, 450)
+        dialog.resize(1040, 490)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(label(
-            "Stockfish’s best move leads by at least 0.50 pawns and Maia 2600 gives it less than 1%. "
-            "Positions within one pawn or where the best move was played appear first.",
-            "muted", wrap=True,
-        ))
-        results = table(["Game", "Ply", "Best move", "Played move", "Maia 2600", "Eval for mover", "Lead", "Depth"])
+        categories = (
+            ("Rare best move", "rare", "Maia 2600 gives the best move less than 1%. "
+             "Positions within one pawn of equality or where the best move was played appear first."),
+            ("Only move that saves", "save", "The best move keeps the position within half a pawn of equal, "
+             "and the next best move leaves the mover at least 1.50 pawns worse."),
+            ("Tempting mistake", "trap", "Maia 2600’s most likely move costs at least a pawn compared with the best move."),
+            ("Three plausible moves", "three_choices", "Two inferior alternatives each get at least 10% from Maia 2600. "
+             "The best move leads both by at least half a pawn."),
+            ("Rarer at 2600", "rating_reversal", "Maia 1600 gives the best move at least twice the probability and "
+             "at least 10 percentage points more than Maia 2600 does."),
+        )
+        selector = combo([(name, kind) for name, kind, _ in categories])
+        selector.setAccessibleName("Shorts idea type")
+        layout.addWidget(selector)
+        description = label("", "muted", wrap=True)
+        layout.addWidget(description)
+        results = table(["Game", "Ply", "Best move", "Played move", "Eval for mover", "Lead", "Why it matches"])
+        results.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(results)
         status = label("", "muted", wrap=True)
         layout.addWidget(status)
@@ -480,19 +492,35 @@ class LibraryView(QWidget):
         layout.addLayout(controls)
         rows, offset, selected = [], 0, None
 
-        def show(delta=0):
+        def show(delta=0, *, reset=False):
             nonlocal rows, offset
-            offset = max(0, offset + delta)
-            page = self.library.shorts_page(offset, PAGE + 1)
+            offset = 0 if reset else max(0, offset + delta)
+            _, kind, explanation = categories[selector.currentIndex()]
+            description.setText(explanation)
+            page = self.library.shorts_page(offset, PAGE + 1, kind=kind)
             rows = page[:PAGE]
             results.setRowCount(len(rows))
             for row, idea in enumerate(rows):
-                probability = f"{idea['probability']:.2%}"
+                evidence = idea["evidence"]
+                if kind == "rare":
+                    probability = f"{idea['probability']:.2%}"
+                    reason = "Maia 2600 " + ("<1%" if probability == "1.00%" else probability)
+                elif kind == "save":
+                    reason = f"Runner-up {((idea['eval_cp'] - idea['gap_cp']) / 100):+.2f}"
+                elif kind == "trap":
+                    bound = "≥" if evidence["lower_bound"] else ""
+                    played = " · Played" if evidence["played"] else ""
+                    reason = (f"{evidence['san']} ({evidence['probability']:.1%}) loses "
+                              f"{bound}{evidence['loss_cp'] / 100:.2f}{played}")
+                elif kind == "three_choices":
+                    reason = " / ".join(f"{choice['san']} ({choice['probability']:.1%})"
+                                        for choice in evidence["choices"])
+                else:
+                    reason = f"1600 {evidence['at_1600']:.1%} · 2600 {evidence['at_2600']:.1%}"
                 values = (f"{idea['white'] or 'White'} vs {idea['black'] or 'Black'}", idea["ply"], idea["best_san"],
-                          idea["played_san"], "<1%" if probability == "1.00%" else probability,
-                          f"{idea['eval_cp'] / 100:+.2f}", f"{idea['gap_cp'] / 100:.2f}", idea["depth"])
+                          idea["played_san"], f"{idea['eval_cp'] / 100:+.2f}", f"{idea['gap_cp'] / 100:.2f}", reason)
                 for column, value in enumerate(values):
-                    results.setItem(row, column, cell(value, ACCENT if column == 2 and idea["was_played"] else None))
+                    results.setItem(row, column, cell(value, ACCENT if column == 2 and idea["was_played"] else None, str(value)))
             previous.setEnabled(offset > 0)
             following.setEnabled(len(page) > PAGE)
             open_position.setEnabled(bool(rows))
@@ -515,6 +543,7 @@ class LibraryView(QWidget):
         for control in (previous, following, button("Refresh", lambda: show()), open_position):
             controls.addWidget(control)
         results.cellDoubleClicked.connect(open_selected)
+        selector.currentIndexChanged.connect(lambda: show(reset=True))
         show()
         dialog.exec()
         if selected is not None:

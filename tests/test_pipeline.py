@@ -71,17 +71,20 @@ class ScriptedStockfish:
         pass
 
 
-def test_shorts_scan_includes_best_moves_actually_played(tmp_path, pgn, fake_profile):
+def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, fake_profile):
     class ShortsStockfish(ScriptedStockfish):
         def __call__(self, board, depth, count=1, move=None, *, seconds=None):
             ply = len(board.move_stack)
+            if move == "d2d4" and ply in (0, 2):
+                return [Variation((move,), Score(cp=30 if ply == 0 else 71), depth)]
             if count == 2 and ply < 3:
                 best = ("e2e4", "e7e5", "b1c3")[ply]
                 second = next(move.uci() for move in board.legal_moves if move.uci() != best)
                 sign = 1 if board.turn else -1
                 top = (150, 30, 170)[ply]
+                gap = 180 if ply == 1 else 50
                 return [Variation((best,), Score(cp=sign * top), depth),
-                        Variation((second,), Score(cp=sign * (top - 50)), depth)]
+                        Variation((second,), Score(cp=sign * (top - gap)), depth)]
             return super().__call__(board, depth, count, move, seconds=seconds)
 
     class ShortsMaia:
@@ -89,14 +92,21 @@ def test_shorts_scan_includes_best_moves_actually_played(tmp_path, pgn, fake_pro
             self.checkpoint = checkpoint
 
         def predict(self, board, self_elo, opponent_elo):
-            if self_elo != 2600:
-                return {move.uci(): 1 / board.legal_moves.count() for move in board.legal_moves}
-            assert opponent_elo == 2600
             ply = len(board.move_stack)
+            if self_elo not in (1600, 2600) or ply >= 3:
+                return {move.uci(): 1 / board.legal_moves.count() for move in board.legal_moves}
+            assert opponent_elo == self_elo
             best = ("e2e4", "e7e5", "b1c3")[ply]
-            chance = (0.008, 0.01, 0.004)[ply]
-            return {move.uci(): chance if move.uci() == best else (1 - chance) / (board.legal_moves.count() - 1)
-                    for move in board.legal_moves}
+            if self_elo == 1600:
+                weights = {best: (0.31, 0.01, 0.004)[ply]}
+            elif ply == 0:
+                weights = {best: 0.008, "d2d4": 0.50, "g1f3": 0.10}
+            elif ply == 1:
+                weights = {best: 0.01, "d7d5": 0.55}
+            else:
+                weights = {best: 0.004, "d2d4": 0.50}
+            remainder = (1 - sum(weights.values())) / (board.legal_moves.count() - len(weights))
+            return {move.uci(): weights.get(move.uci(), remainder) for move in board.legal_moves}
 
         def close(self):
             pass
@@ -109,10 +119,18 @@ def test_shorts_scan_includes_best_moves_actually_played(tmp_path, pgn, fake_pro
     runner.maia_installed = True
     try:
         scan_id = library.create_scan("Shorts", [Source.local(pgn)], GameFilter(), rules, fake_profile, 1)
-        rows = wait_for(lambda: library.shorts_page(0, 10))
+        wait_for(lambda: library.scan(scan_id)["state"] == "complete")
+        rows = library.shorts_page(0, 10)
         assert [(row["ply"], row["was_played"], row["gap_cp"]) for row in rows] == [(1, 1, 50), (3, 0, 50)]
         assert rows[0]["probability"] == 0.008
         assert rows[1]["probability"] == 0.004
+        assert [row["ply"] for row in library.shorts_page(0, 10, kind="save")] == [2]
+        assert {row["ply"]: (row["evidence"]["loss_cp"], row["evidence"]["lower_bound"])
+                for row in library.shorts_page(0, 10, kind="trap")} == {1: (120, False), 2: (180, True)}
+        choices, = library.shorts_page(0, 10, kind="three_choices")
+        assert [choice["san"] for choice in choices["evidence"]["choices"]] == ["d4", "Nf3"]
+        reversal, = library.shorts_page(0, 10, kind="rating_reversal")
+        assert reversal["evidence"] == {"at_1600": 0.31, "at_2600": 0.008}
         assert library.scan(scan_id)["analyzed"] == 1
     finally:
         runner.close()

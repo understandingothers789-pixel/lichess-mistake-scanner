@@ -168,6 +168,17 @@ class Library:
             ) WHERE probability IS NOT NULL
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS shorts_matches (
+                scan_game INTEGER NOT NULL, ply INTEGER NOT NULL, kind TEXT NOT NULL,
+                evidence TEXT NOT NULL, verified INTEGER NOT NULL CHECK (verified IN (0, 1)),
+                PRIMARY KEY (scan_game, ply, kind),
+                FOREIGN KEY (scan_game, ply) REFERENCES shorts_ideas(scan_game, ply) ON DELETE CASCADE
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS shorts_matches_kind ON shorts_matches(kind, scan_game, ply) WHERE verified=1
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS game_review_progress (
                 scan_game INTEGER PRIMARY KEY REFERENCES scan_games(id) ON DELETE CASCADE,
                 visited TEXT NOT NULL, positions_seen INTEGER NOT NULL, positions_total INTEGER NOT NULL
@@ -417,6 +428,11 @@ class Library:
                     INSERT INTO shorts_ideas(scan_game, ply, move, best_san, played_san, was_played, eval_cp, gap_cp, depth)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [(target, *idea) for idea in shorts])
+                db.execute("""
+                    INSERT INTO shorts_matches(scan_game, ply, kind, evidence, verified)
+                    SELECT scan_game, ply, 'save', '{}', 1 FROM shorts_ideas
+                    WHERE scan_game=? AND abs(eval_cp)<=50 AND eval_cp-gap_cp<=-150
+                """, (target,))
                 db.execute("INSERT INTO jobs(scan_id, stage, target) VALUES (?, 'shorts_maia', ?)", (scan_id, target))
             db.execute("UPDATE scans SET analyzed=analyzed+1, candidates=candidates+? WHERE id=?", (len(candidates), scan_id))
             db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
@@ -469,30 +485,68 @@ class Library:
             db.execute("INSERT OR IGNORE INTO policies VALUES (?, ?)", (identity, encode(moves)))
         return self.policy(identity)
 
-    def pending_shorts(self, scan_game: int) -> list[tuple[int, str]]:
-        return [tuple(row) for row in self.connection().execute(
-            "SELECT ply, move FROM shorts_ideas WHERE scan_game=? ORDER BY ply", (scan_game,)
+    def pending_shorts(self, scan_game: int) -> list[dict]:
+        return [dict(row) for row in self.connection().execute(
+            "SELECT ply, move, gap_cp FROM shorts_ideas WHERE scan_game=? ORDER BY ply", (scan_game,)
         )]
 
-    def finish_shorts(self, job: dict, matches: list[tuple[int, float]]) -> None:
+    def finish_shorts(self, job: dict, rare: list, matches: list) -> None:
         with self.transaction() as db:
             target = job["target"]
             db.executemany("UPDATE shorts_ideas SET probability=? WHERE scan_game=? AND ply=?",
-                           [(probability, target, ply) for ply, probability in matches])
-            db.execute("DELETE FROM shorts_ideas WHERE scan_game=? AND probability IS NULL", (target,))
-            db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
+                           [(probability, target, ply) for ply, probability in rare])
+            db.executemany("INSERT INTO shorts_matches VALUES (?, ?, ?, ?, ?)",
+                           [(target, ply, kind, encode(evidence), int(verified))
+                            for ply, kind, evidence, verified in matches])
+            if any(not verified for _, _, _, verified in matches):
+                db.execute("INSERT INTO jobs(scan_id, stage, target) VALUES (?, 'shorts_verify', ?)",
+                           (job["scan_id"], target))
+            self._finish_shorts_job(db, job)
 
-    def shorts_page(self, offset: int, limit: int) -> list[dict]:
-        return [dict(row) for row in self.connection().execute("""
-            SELECT ideas.*, games.white, games.black
-            FROM shorts_ideas AS ideas
+    def shorts_to_verify(self, scan_game: int) -> list[dict]:
+        return [_decoded(row, "evidence") for row in self.connection().execute("""
+            SELECT matches.ply, ideas.eval_cp, ideas.depth, matches.evidence
+            FROM shorts_matches AS matches JOIN shorts_ideas AS ideas USING (scan_game, ply)
+            WHERE scan_game=? AND matches.kind='trap' AND matches.verified=0 ORDER BY matches.ply
+        """, (scan_game,))]
+
+    def finish_shorts_verification(self, job: dict, verified: list) -> None:
+        with self.transaction() as db:
+            db.executemany("""
+                UPDATE shorts_matches SET evidence=?, verified=1
+                WHERE scan_game=? AND ply=? AND kind='trap'
+            """, [(encode(evidence), job["target"], ply) for ply, evidence in verified])
+            db.execute("DELETE FROM shorts_matches WHERE scan_game=? AND verified=0", (job["target"],))
+            self._finish_shorts_job(db, job)
+
+    def _finish_shorts_job(self, db, job: dict) -> None:
+        db.execute("""
+            DELETE FROM shorts_ideas WHERE scan_game=? AND probability IS NULL
+            AND NOT EXISTS (SELECT 1 FROM shorts_matches WHERE scan_game=shorts_ideas.scan_game AND ply=shorts_ideas.ply)
+        """, (job["target"],))
+        db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
+
+    def shorts_page(self, offset: int, limit: int, *, kind: str = "rare") -> list[dict]:
+        if kind == "rare":
+            matches = "SELECT scan_game, ply, '{}' AS evidence FROM shorts_ideas WHERE probability IS NOT NULL"
+            args = []
+            order = "(abs(ideas.eval_cp)<100 OR ideas.was_played) DESC, ideas.probability, "
+        else:
+            matches = "SELECT scan_game, ply, evidence FROM shorts_matches WHERE kind=? AND verified=1"
+            args = [kind]
+            order = {
+                "trap": "json_extract(matches.evidence, '$.played') DESC, json_extract(matches.evidence, '$.loss_cp') DESC, ",
+                "rating_reversal": "(json_extract(matches.evidence, '$.at_1600') - json_extract(matches.evidence, '$.at_2600')) DESC, ",
+            }.get(kind, "")
+        return [_decoded(row, "evidence") for row in self.connection().execute(f"""
+            SELECT ideas.*, games.white, games.black, matches.evidence
+            FROM ({matches}) AS matches
+            JOIN shorts_ideas AS ideas USING (scan_game, ply)
             JOIN scan_games ON scan_games.id=ideas.scan_game
             JOIN games ON games.id=scan_games.game_id
-            WHERE ideas.probability IS NOT NULL
-            ORDER BY (abs(ideas.eval_cp)<100 OR ideas.was_played) DESC,
-                     ideas.probability, ideas.gap_cp DESC, ideas.scan_game DESC, ideas.ply
+            ORDER BY {order} ideas.gap_cp DESC, ideas.scan_game DESC, ideas.ply
             LIMIT ? OFFSET ?
-        """, (limit, offset))]
+        """, (*args, limit, offset))]
 
     def finish_maia(self, job: dict, before: str, after: str, probability: float) -> None:
         with self.transaction() as db:

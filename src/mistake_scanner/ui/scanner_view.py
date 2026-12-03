@@ -20,7 +20,7 @@ from ..acquisition import api_sources, archive_months, archive_sources, broadcas
 from ..maia import (CHECKPOINT_NAME, CHECKPOINT_SHA, CHECKPOINT_SIZE, MaiaProcess,
                     download_checkpoint, install_cpu_runtime, runtime_installed)
 
-from ..runner import MAIA_STAGES
+from ..runner import ENGINE_STAGES, MAIA_STAGES
 from ..model import SPEEDS, GameFilter, SearchSettings, Source, file_digest
 from ..network import Network
 from .theme import Task, button, cell, combo, error, label, spin, table
@@ -65,7 +65,7 @@ def edit_rules(parent, rules):
         "first_move": "First full move number to check for mistakes.",
         "affinity": "Assign search workers to physical CPU cores when the system supports it.",
         "below_normal": "Use lower process priority so other apps stay responsive.",
-        "shorts_ideas": "Check Stockfish’s top two moves at each position and use Maia at 2600 to find rare best moves. This increases scan time. Find matches in Library → Shorts ideas.",
+        "shorts_ideas": "Check engine alternatives and use Maia at 1600 and 2600 to find shorts ideas. This increases scan time. Find matches in Library → Shorts ideas.",
     }
     for field in fields(rules):
         value = getattr(rules, field.name)
@@ -828,9 +828,9 @@ class ScannerView(QWidget):
         limit_reached = row["game_limit"] and row["selected"] >= row["game_limit"]
         intake_complete = limit_reached or all(source == "done" for source in states)
         active_intake = not intake_complete and any(source in ("running", "pending") for source in states)
-        engine_active = sum(jobs.get((stage, "running"), 0) for stage in ("discovery", "detail"))
-        engine_waiting = sum(jobs.get((stage, "pending"), 0) for stage in ("discovery", "detail"))
-        engine_failed = sum(jobs.get((stage, "failed"), 0) for stage in ("discovery", "detail"))
+        engine_active = sum(jobs.get((stage, "running"), 0) for stage in ENGINE_STAGES)
+        engine_waiting = sum(jobs.get((stage, "pending"), 0) for stage in ENGINE_STAGES)
+        engine_failed = sum(jobs.get((stage, "failed"), 0) for stage in ENGINE_STAGES)
         self.pause.setEnabled(state == "running")
         self.cancel.setEnabled(state != "complete" and state != "canceled")
         self.resume.setEnabled(state != "complete" and (state != "running" or bool(errors)))

@@ -14,7 +14,7 @@ from .engines import EngineManager
 from .maia import CHECKPOINT_NAME, MaiaProcess, download_checkpoint
 from .model import SPEEDS, GameFilter, SearchSettings, Source, data_directory
 from .network import Network
-from .runner import MAIA_STAGES, Runner
+from .runner import ENGINE_STAGES, MAIA_STAGES, Runner
 
 
 def parse(argv=None):
@@ -56,7 +56,7 @@ def parse(argv=None):
     scan.add_argument("--eco", default="")
     scan.add_argument("--username", default="")
     scan.add_argument("--clocks", action="store_true")
-    scan.add_argument("--shorts-ideas", action="store_true", default=None, help="Find rare Stockfish best moves with Maia 2600")
+    scan.add_argument("--shorts-ideas", action="store_true", default=None, help="Find chess shorts ideas using Stockfish and Maia")
     scan.add_argument("--maia-model", type=Path)
     resume = sub.add_parser("resume", help="Resume or retry a stored scan")
     resume.add_argument("scan", type=int)
@@ -87,7 +87,7 @@ def follow(library: Library, runner: Runner, scan_id: int) -> int:
                 print(f"Scan {scan_id} | {counts[0]} selected | {counts[1]} analyzed | "
                       f"{counts[2]} candidates | {counts[3]} verified | {counts[4]} Maia | {rate:.1f} games/min", flush=True)
                 last = counts
-            engines = any(jobs.get((stage, state), 0) for stage in ("discovery", "detail") for state in ("running", "pending"))
+            engines = any(jobs.get((stage, state), 0) for stage in ENGINE_STAGES for state in ("running", "pending"))
             limited = scan["game_limit"] and scan["selected"] >= scan["game_limit"]
             intake = not limited and any(s["state"] in ("running", "pending") for s in sources)
             maia = runner.maia_ready and any(jobs.get((stage, state), 0) for stage in MAIA_STAGES for state in ("running", "pending"))

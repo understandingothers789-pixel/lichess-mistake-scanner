@@ -9,6 +9,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
+import chess
 import httpx
 import psutil
 import zstandard
@@ -22,6 +23,7 @@ from .network import Interrupted, Network
 
 LOG = logging.getLogger(__name__)
 MAIA_STAGES = ("maia", "shorts_maia")
+ENGINE_STAGES = ("discovery", "detail", "shorts_verify")
 
 
 def physical_cpus() -> list[int]:
@@ -209,7 +211,7 @@ class Runner:
         self.lock_file.close()
 
     def _dispatch(self) -> None:
-        prefer_detail = True
+        engine_stage_index = 1
         prefer_shorts = False
         try:
             while not self.stop.is_set():
@@ -224,14 +226,16 @@ class Runner:
                                 future = self.engines.submit(self._live_search, *request)
                                 self.futures[future] = {"stage": "live"}
                                 slots -= 1
-                        stages = ("detail", "discovery") if prefer_detail else ("discovery", "detail")
                         for _ in range(slots):
-                            job = self.library.claim(stages[0]) or self.library.claim(stages[1])
+                            for _ in ENGINE_STAGES:
+                                stage = ENGINE_STAGES[engine_stage_index]
+                                engine_stage_index = (engine_stage_index + 1) % len(ENGINE_STAGES)
+                                job = self.library.claim(stage)
+                                if job is not None:
+                                    break
                             if job is None:
                                 break
                             self.futures[self.engines.submit(self._work, job)] = job
-                            prefer_detail = job["stage"] != "detail"
-                            stages = ("detail", "discovery") if prefer_detail else ("discovery", "detail")
                     if self.maia_ready and not any(job["stage"] in MAIA_STAGES for job in self.futures.values()):
                         first, second = reversed(MAIA_STAGES) if prefer_shorts else MAIA_STAGES
                         job = self.library.claim(first) or self.library.claim(second)
@@ -290,6 +294,8 @@ class Runner:
                 traces, candidates, occurrences = discover(game, rules, search, decisions=decisions)
                 shorts = shorts_candidates(game, rules, search) if rules.shorts_ideas else ()
                 self.library.finish_discovery(job, game, traces, candidates, occurrences, decisions, shorts)
+            elif stage == "shorts_verify":
+                self._verify_shorts(job, game, search)
             else:
                 detail = analyse_critical(self.library, game, mistake, profile, rules, search)
                 elo = round_rating(game["white_elo"], game["black_elo"])
@@ -307,23 +313,67 @@ class Runner:
         finally:
             self.wakeup.set()
 
-    def _score_shorts(self, job: dict, game: dict) -> None:
-        matches = []
+    def _shorts_positions(self, rows, game):
         board = board_at(game["root"], [])
         current = 0
-        for ply, move in self.library.pending_shorts(job["target"]):
+        for row in rows:
             if self.stop.is_set():
                 raise Interrupted()
-            for actual in game["moves"][current:ply - 1]:
+            before = row["ply"] - 1
+            for actual in game["moves"][current:before]:
                 board.push_uci(actual)
-            current = ply - 1
-            identity = policy_key(board, 2600, 2600)
-            policy = self.library.policy(identity)
-            if policy is None:
-                policy = self.library.save_policy(identity, self.maia.predict(board, 2600, 2600))
-            if policy[move] < 0.01:
-                matches.append((ply, policy[move]))
-        self.library.finish_shorts(job, matches)
+            current = before
+            yield row, board
+
+    def _shorts_policy(self, board, elo):
+        identity = policy_key(board, elo, elo)
+        policy = self.library.policy(identity)
+        if policy is None:
+            policy = self.library.save_policy(identity, self.maia.predict(board, elo, elo))
+        return policy
+
+    def _score_shorts(self, job: dict, game: dict) -> None:
+        rare, matches = [], []
+        for row, board in self._shorts_positions(self.library.pending_shorts(job["target"]), game):
+            ply, move, gap = row["ply"], row["move"], row["gap_cp"]
+            policy = self._shorts_policy(board, 2600)
+            probability = policy[move]
+            if probability < 0.01:
+                rare.append((ply, probability))
+
+            ranked = sorted(policy, key=lambda uci: (-policy[uci], uci))
+            bait = ranked[0]
+            if bait != move:
+                evidence = {"move": bait, "san": board.san(chess.Move.from_uci(bait)),
+                            "probability": policy[bait], "played": bait == game["moves"][ply - 1],
+                            "loss_cp": gap, "lower_bound": True}
+                matches.append((ply, "trap", evidence, gap >= 100))
+
+            alternatives = [uci for uci in ranked if uci != move][:2]
+            if len(alternatives) == 2 and policy[alternatives[-1]] >= 0.10:
+                choices = [{"san": board.san(chess.Move.from_uci(uci)), "probability": policy[uci]}
+                           for uci in alternatives]
+                matches.append((ply, "three_choices", {"choices": choices, "best_probability": probability}, True))
+
+            # A ten-point lead requires the 2600 estimate to be at most 90%.
+            if probability <= 0.90:
+                lower = self._shorts_policy(board, 1600)[move]
+                if lower >= probability + 0.10 and lower >= 2 * probability:
+                    evidence = {"at_1600": lower, "at_2600": probability}
+                    matches.append((ply, "rating_reversal", evidence, True))
+
+        self.library.finish_shorts(job, rare, matches)
+
+    def _verify_shorts(self, job: dict, game: dict, search) -> None:
+        verified = []
+        for row, board in self._shorts_positions(self.library.shorts_to_verify(job["target"]), game):
+            evidence = row["evidence"]
+            bait = search(board, row["depth"], move=evidence["move"])[0]
+            score = bait.score.for_turn(board.turn)
+            if score.cp is not None and row["eval_cp"] - score.cp >= 100:
+                evidence.update(loss_cp=row["eval_cp"] - score.cp, lower_bound=False)
+                verified.append((row["ply"], evidence))
+        self.library.finish_shorts_verification(job, verified)
 
     def _intake(self) -> None:
         try:
@@ -389,7 +439,7 @@ class Runner:
                                 skipped, malformed = 0, 0
                         continue
                     # Keep bounded discovery and detail backlogs; paused scans have their own saved work.
-                    while self.library.outstanding(("discovery", "detail"), scan_id) >= max(16, self.capacity * 6):
+                    while self.library.outstanding(ENGINE_STAGES, scan_id) >= max(16, self.capacity * 6):
                         wait(0.25)
                     check(True)
                     if scan["game_limit"] and scan["selected"] >= scan["game_limit"]:
