@@ -350,7 +350,7 @@ class Runner:
                 matches.append((ply, "trap", evidence, gap >= 100))
 
             alternatives = [uci for uci in ranked if uci != move][:2]
-            if len(alternatives) == 2 and policy[alternatives[-1]] >= 0.10:
+            if len(alternatives) == 2 and policy[bait] > probability and policy[alternatives[1]] >= 0.20:
                 choices = [{"san": board.san(chess.Move.from_uci(uci)), "probability": policy[uci]}
                            for uci in alternatives]
                 matches.append((ply, "three_choices", {"choices": choices, "best_probability": probability}, True))

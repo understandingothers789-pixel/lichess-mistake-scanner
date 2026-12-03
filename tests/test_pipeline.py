@@ -75,13 +75,15 @@ def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, f
     class ShortsStockfish(ScriptedStockfish):
         def __call__(self, board, depth, count=1, move=None, *, seconds=None):
             ply = len(board.move_stack)
+            if move == "c2c3" and ply == 4:
+                return [Variation((move,), Score(cp=0), depth)]
             if move == "d2d4" and ply in (0, 2):
                 return [Variation((move,), Score(cp=30 if ply == 0 else 71), depth)]
-            if count == 2 and ply < 3:
-                best = ("e2e4", "e7e5", "b1c3")[ply]
+            if count == 2 and ply < 5:
+                best = ("e2e4", "e7e5", "b1c3", "b8c6", "d2d3")[ply]
                 second = next(move.uci() for move in board.legal_moves if move.uci() != best)
                 sign = 1 if board.turn else -1
-                top = (150, 30, 170)[ply]
+                top = (150, 30, 170, 20, 20)[ply]
                 gap = 180 if ply == 1 else 50
                 return [Variation((best,), Score(cp=sign * top), depth),
                         Variation((second,), Score(cp=sign * (top - gap)), depth)]
@@ -93,18 +95,22 @@ def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, f
 
         def predict(self, board, self_elo, opponent_elo):
             ply = len(board.move_stack)
-            if self_elo not in (1600, 2600) or ply >= 3:
+            if self_elo not in (1600, 2600) or ply >= 5:
                 return {move.uci(): 1 / board.legal_moves.count() for move in board.legal_moves}
             assert opponent_elo == self_elo
-            best = ("e2e4", "e7e5", "b1c3")[ply]
+            best = ("e2e4", "e7e5", "b1c3", "b8c6", "d2d3")[ply]
             if self_elo == 1600:
-                weights = {best: (0.31, 0.01, 0.004)[ply]}
+                weights = {best: (0.31, 0.01, 0.004, 0.40, 0.35)[ply]}
             elif ply == 0:
-                weights = {best: 0.008, "d2d4": 0.50, "g1f3": 0.10}
+                weights = {best: 0.008, "d2d4": 0.50, "g1f3": 0.20}
             elif ply == 1:
                 weights = {best: 0.01, "d7d5": 0.55}
+            elif ply == 2:
+                weights = {best: 0.004, "d2d4": 0.50, "g1f3": 0.199}
+            elif ply == 3:
+                weights = {best: 0.40, "d7d6": 0.25, "g8f6": 0.20}
             else:
-                weights = {best: 0.004, "d2d4": 0.50}
+                weights = {best: 0.35, "c2c3": 0.35, "g1f3": 0.20}
             remainder = (1 - sum(weights.values())) / (board.legal_moves.count() - len(weights))
             return {move.uci(): weights.get(move.uci(), remainder) for move in board.legal_moves}
 
@@ -128,7 +134,18 @@ def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, f
         assert {row["ply"]: (row["evidence"]["loss_cp"], row["evidence"]["lower_bound"])
                 for row in library.shorts_page(0, 10, kind="trap")} == {1: (120, False), 2: (180, True)}
         choices, = library.shorts_page(0, 10, kind="three_choices")
-        assert [choice["san"] for choice in choices["evidence"]["choices"]] == ["d4", "Nf3"]
+        assert [(choice["san"], choice["probability"]) for choice in choices["evidence"]["choices"]] == [
+            ("d4", 0.50), ("Nf3", 0.20),
+        ]
+        # Verify rejected positions were never stored, even though the browser also checks saved data.
+        stored = library.connection().execute("SELECT ply FROM shorts_matches WHERE kind='three_choices'").fetchall()
+        assert [row["ply"] for row in stored] == [1]
+        with library.transaction() as db:
+            db.execute("""
+                UPDATE shorts_matches SET evidence=json_set(evidence, '$.choices[1].probability', 0.10)
+                WHERE kind='three_choices'
+            """)
+        assert library.shorts_page(0, 10, kind="three_choices") == []
         reversal, = library.shorts_page(0, 10, kind="rating_reversal")
         assert reversal["evidence"] == {"at_1600": 0.31, "at_2600": 0.008}
         assert library.scan(scan_id)["analyzed"] == 1

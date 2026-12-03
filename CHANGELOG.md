@@ -1,5 +1,9 @@
 # What changed
 
+## v0.1.30
+
+- Three plausible moves requires two alternatives with at least 20% Maia 2600 probability each, including Maia’s favorite. The favorite must outrank Stockfish’s best move in Maia probability.
+
 ## v0.1.29
 
 - Added filters in Shorts Ideas for only moves that save the game, tempting mistakes, three plausible moves, and best moves that Maia rates as rarer at 2600 than at 1600.

@@ -534,6 +534,11 @@ class Library:
         else:
             matches = "SELECT scan_game, ply, evidence FROM shorts_matches WHERE kind=? AND verified=1"
             args = [kind]
+            if kind == "three_choices":
+                matches += """
+                    AND json_extract(evidence, '$.choices[0].probability') > json_extract(evidence, '$.best_probability')
+                    AND json_extract(evidence, '$.choices[1].probability') >= 0.20
+                """
             order = {
                 "trap": "json_extract(matches.evidence, '$.played') DESC, json_extract(matches.evidence, '$.loss_cp') DESC, ",
                 "rating_reversal": "(json_extract(matches.evidence, '$.at_1600') - json_extract(matches.evidence, '$.at_2600')) DESC, ",

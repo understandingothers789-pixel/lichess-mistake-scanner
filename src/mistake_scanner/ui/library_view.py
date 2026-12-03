@@ -473,8 +473,8 @@ class LibraryView(QWidget):
             ("Only move that saves", "save", "The best move keeps the position within half a pawn of equal, "
              "and the next best move leaves the mover at least 1.50 pawns worse."),
             ("Tempting mistake", "trap", "Maia 2600’s most likely move costs at least a pawn compared with the best move."),
-            ("Three plausible moves", "three_choices", "Two inferior alternatives each get at least 10% from Maia 2600. "
-             "The best move leads both by at least half a pawn."),
+            ("Three plausible moves", "three_choices", "Maia 2600’s favorite must outrank Stockfish’s best move. "
+             "Both alternatives get at least 20%, and Stockfish’s best move leads both by at least half a pawn."),
             ("Rarer at 2600", "rating_reversal", "Maia 1600 gives the best move at least twice the probability and "
              "at least 10 percentage points more than Maia 2600 does."),
         )
@@ -513,8 +513,9 @@ class LibraryView(QWidget):
                     reason = (f"{evidence['san']} ({evidence['probability']:.1%}) loses "
                               f"{bound}{evidence['loss_cp'] / 100:.2f}{played}")
                 elif kind == "three_choices":
-                    reason = " / ".join(f"{choice['san']} ({choice['probability']:.1%})"
-                                        for choice in evidence["choices"])
+                    favorite, other = evidence["choices"]
+                    reason = (f"{favorite['san']} ({favorite['probability']:.1%}, Maia’s pick) / "
+                              f"{other['san']} ({other['probability']:.1%})")
                 else:
                     reason = f"1600 {evidence['at_1600']:.1%} · 2600 {evidence['at_2600']:.1%}"
                 values = (f"{idea['white'] or 'White'} vs {idea['black'] or 'Black'}", idea["ply"], idea["best_san"],
