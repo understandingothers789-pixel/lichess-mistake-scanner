@@ -71,6 +71,53 @@ class ScriptedStockfish:
         pass
 
 
+def test_shorts_scan_includes_best_moves_actually_played(tmp_path, pgn, fake_profile):
+    class ShortsStockfish(ScriptedStockfish):
+        def __call__(self, board, depth, count=1, move=None, *, seconds=None):
+            ply = len(board.move_stack)
+            if count == 2 and ply < 3:
+                best = ("e2e4", "e7e5", "b1c3")[ply]
+                second = next(move.uci() for move in board.legal_moves if move.uci() != best)
+                sign = 1 if board.turn else -1
+                top = (150, 30, 170)[ply]
+                return [Variation((best,), Score(cp=sign * top), depth),
+                        Variation((second,), Score(cp=sign * (top - 50)), depth)]
+            return super().__call__(board, depth, count, move, seconds=seconds)
+
+    class ShortsMaia:
+        def __init__(self, checkpoint):
+            self.checkpoint = checkpoint
+
+        def predict(self, board, self_elo, opponent_elo):
+            if self_elo != 2600:
+                return {move.uci(): 1 / board.legal_moves.count() for move in board.legal_moves}
+            assert opponent_elo == 2600
+            ply = len(board.move_stack)
+            best = ("e2e4", "e7e5", "b1c3")[ply]
+            chance = (0.008, 0.01, 0.004)[ply]
+            return {move.uci(): chance if move.uci() == best else (1 - chance) / (board.legal_moves.count() - 1)
+                    for move in board.legal_moves}
+
+        def close(self):
+            pass
+
+    checkpoint = tmp_path / "checkpoint.pt"
+    checkpoint.touch()
+    library = Library(tmp_path / "library.sqlite3")
+    rules = SearchSettings(workers=1, shorts_ideas=True)
+    runner = Runner(library, rules, checkpoint, engine_factory=ShortsStockfish, maia_factory=ShortsMaia)
+    runner.maia_installed = True
+    try:
+        scan_id = library.create_scan("Shorts", [Source.local(pgn)], GameFilter(), rules, fake_profile, 1)
+        rows = wait_for(lambda: library.shorts_page(0, 10))
+        assert [(row["ply"], row["was_played"], row["gap_cp"]) for row in rows] == [(1, 1, 50), (3, 0, 50)]
+        assert rows[0]["probability"] == 0.008
+        assert rows[1]["probability"] == 0.004
+        assert library.scan(scan_id)["analyzed"] == 1
+    finally:
+        runner.close()
+
+
 def test_restart_deduplicates_game_and_preserves_review(tmp_path, pgn, fake_profile):
     with pgn.open(encoding="utf-8") as stream:
         original = list(records(stream, GameFilter()))[0][1]

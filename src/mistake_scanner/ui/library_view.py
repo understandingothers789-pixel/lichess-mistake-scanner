@@ -3,7 +3,7 @@ from __future__ import annotations
 import chess
 from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..model import SPEEDS, move_position
@@ -29,6 +29,7 @@ def _time_order(value):
 
 class LibraryView(QWidget):
     opened = Signal(int, object)
+    position_opened = Signal(int, int)
     review_requested = Signal(str, object)
     info = Signal(str)
 
@@ -57,6 +58,8 @@ class LibraryView(QWidget):
         heading.addLayout(headings, 1)
         self.export_selected = button("Export selected", lambda: self._export(False), tip="Save the highlighted games or findings to a file.")
         self.export_filtered = button("Export filtered collection", lambda: self._export(True), tip="Save every match for the current filters, including other pages.")
+        heading.addWidget(button("Shorts ideas", self._shorts_dialog,
+                                 tip="Find Stockfish’s rare best moves from scans with Find shorts ideas enabled."))
         heading.addWidget(self.export_selected)
         heading.addWidget(self.export_filtered)
         outer.addLayout(heading)
@@ -458,6 +461,64 @@ class LibraryView(QWidget):
         self.active_group = None
         self.page = self.group_page
         self.refresh(force=True)
+
+    def _shorts_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Shorts ideas")
+        dialog.resize(890, 450)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label(
+            "Stockfish’s best move leads by at least 0.50 pawns and Maia 2600 gives it less than 1%. "
+            "Positions within one pawn or where the best move was played appear first.",
+            "muted", wrap=True,
+        ))
+        results = table(["Game", "Ply", "Best move", "Played move", "Maia 2600", "Eval for mover", "Lead", "Depth"])
+        layout.addWidget(results)
+        status = label("", "muted", wrap=True)
+        layout.addWidget(status)
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        rows, offset, selected = [], 0, None
+
+        def show(delta=0):
+            nonlocal rows, offset
+            offset = max(0, offset + delta)
+            page = self.library.shorts_page(offset, PAGE + 1)
+            rows = page[:PAGE]
+            results.setRowCount(len(rows))
+            for row, idea in enumerate(rows):
+                probability = f"{idea['probability']:.2%}"
+                values = (f"{idea['white'] or 'White'} vs {idea['black'] or 'Black'}", idea["ply"], idea["best_san"],
+                          idea["played_san"], "<1%" if probability == "1.00%" else probability,
+                          f"{idea['eval_cp'] / 100:+.2f}", f"{idea['gap_cp'] / 100:.2f}", idea["depth"])
+                for column, value in enumerate(values):
+                    results.setItem(row, column, cell(value, ACCENT if column == 2 and idea["was_played"] else None))
+            previous.setEnabled(offset > 0)
+            following.setEnabled(len(page) > PAGE)
+            open_position.setEnabled(bool(rows))
+            if rows:
+                results.selectRow(0)
+                status.setText(f"Results {offset + 1:,}–{offset + len(rows):,}")
+            else:
+                status.setText("No matches yet. Enable Find shorts ideas in Scanner → Search settings, then run a scan or reanalyze a game with Maia configured.")
+
+        def open_selected():
+            nonlocal selected
+            row = results.currentRow()
+            if 0 <= row < len(rows):
+                selected = rows[row]
+                dialog.accept()
+
+        previous = button("Previous", lambda: show(-PAGE))
+        following = button("Next", lambda: show(PAGE))
+        open_position = button("Open position", open_selected, role="primary")
+        for control in (previous, following, button("Refresh", lambda: show()), open_position):
+            controls.addWidget(control)
+        results.cellDoubleClicked.connect(open_selected)
+        show()
+        dialog.exec()
+        if selected is not None:
+            self.position_opened.emit(selected["scan_game"], selected["ply"] - 1)
 
     def _open_selected(self):
         actual = self._result_table(self._result_view())

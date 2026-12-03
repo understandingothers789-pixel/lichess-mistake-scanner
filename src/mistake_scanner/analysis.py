@@ -271,6 +271,24 @@ def discover(game: dict, rules: SearchSettings, search, *, decisions=None) -> tu
     return traces, candidates, occurrences
 
 
+def shorts_candidates(game: dict, rules: SearchSettings, search) -> list[tuple]:
+    board = chess.Board(game["root"])
+    candidates = []
+    for ply, actual in enumerate(game["moves"], 1):
+        if board.fullmove_number >= rules.first_move and board.legal_moves.count() >= 2:
+            lines = search(board, rules.detail_depth, 2)
+            if len(lines) >= 2 and all(line.pv for line in lines[:2]):
+                best, second = lines[:2]
+                top = best.score.for_turn(board.turn).cp
+                next_score = second.score.for_turn(board.turn).cp
+                if top is not None and next_score is not None and top - next_score >= 50:
+                    move = chess.Move.from_uci(best.pv[0])
+                    candidates.append((ply, move.uci(), board.san(move), board.san(chess.Move.from_uci(actual)),
+                                       int(move.uci() == actual), top, top - next_score, min(best.depth, second.depth)))
+        board.push_uci(actual)
+    return candidates
+
+
 def analyse_critical(
     library: Library, game: dict, mistake: dict, profile: dict, rules: SearchSettings, search,
 ) -> dict:

@@ -1,5 +1,10 @@
 # What changed
 
+## v0.1.28
+
+- Added an optional shorts search for clear Stockfish best moves with a Maia 2600 probability below 1%.
+- Browse matches in the Library and open the position before the move.
+
 ## v0.1.27
 
 - Pieces follow the cursor while being dragged, and return to their original squares when a drag is canceled.

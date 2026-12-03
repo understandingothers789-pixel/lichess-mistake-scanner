@@ -47,6 +47,7 @@ class SearchSettings:
     first_move: int = 1
     affinity: bool = False
     below_normal: bool = True
+    shorts_ideas: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.workers <= 32 or not 1 <= self.hash_mb <= 2048:

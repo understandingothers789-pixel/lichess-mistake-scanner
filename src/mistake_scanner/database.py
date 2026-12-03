@@ -154,6 +154,20 @@ class Library:
             raise RuntimeError(f"This application cannot open database schema version {version}.")
 
         db.execute("""
+            CREATE TABLE IF NOT EXISTS shorts_ideas (
+                scan_game INTEGER NOT NULL REFERENCES scan_games(id),
+                ply INTEGER NOT NULL, move TEXT NOT NULL, best_san TEXT NOT NULL,
+                played_san TEXT NOT NULL, was_played INTEGER NOT NULL, eval_cp INTEGER NOT NULL,
+                gap_cp INTEGER NOT NULL, depth INTEGER NOT NULL, probability REAL,
+                PRIMARY KEY (scan_game, ply)
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS shorts_ideas_rank ON shorts_ideas(
+                (abs(eval_cp)<100 OR was_played) DESC, probability, gap_cp DESC, scan_game DESC, ply
+            ) WHERE probability IS NOT NULL
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS game_review_progress (
                 scan_game INTEGER PRIMARY KEY REFERENCES scan_games(id) ON DELETE CASCADE,
                 visited TEXT NOT NULL, positions_seen INTEGER NOT NULL, positions_total INTEGER NOT NULL
@@ -221,7 +235,7 @@ class Library:
             SELECT id, name, state FROM scans WHERE json_extract(profile, '$.id')=?
             AND (((game_limit=0 OR selected<game_limit) AND EXISTS (
                      SELECT 1 FROM sources WHERE scan_id=scans.id AND state IN ('pending','running','failed')))
-                 OR EXISTS (SELECT 1 FROM jobs WHERE scan_id=scans.id AND stage!='maia' AND state!='done'))
+                 OR EXISTS (SELECT 1 FROM jobs WHERE scan_id=scans.id AND stage NOT IN ('maia','shorts_maia') AND state!='done'))
             ORDER BY id DESC LIMIT ?
         """, (identity, limit))]
 
@@ -347,9 +361,9 @@ class Library:
         query = """
             SELECT jobs.* FROM jobs JOIN scans ON scans.id=jobs.scan_id
             WHERE jobs.stage=? AND jobs.state='pending' AND scans.state='running'
-            AND (jobs.stage='maia' OR (
+            AND (jobs.stage IN ('maia','shorts_maia') OR (
                 SELECT COUNT(*) FROM jobs AS active
-                WHERE active.scan_id=jobs.scan_id AND active.state='running' AND active.stage!='maia'
+                WHERE active.scan_id=jobs.scan_id AND active.state='running' AND active.stage NOT IN ('maia','shorts_maia')
             ) < json_extract(scans.rules, '$.workers'))
             ORDER BY jobs.id LIMIT 1
         """
@@ -384,7 +398,7 @@ class Library:
             args.append(scan_id)
         return self.connection().execute(sql, args).fetchone()[0]
 
-    def finish_discovery(self, job: dict, game: dict, traces: list, candidates: list, occurrences: list, decisions: dict) -> None:
+    def finish_discovery(self, job: dict, game: dict, traces: list, candidates: list, occurrences: list, decisions: dict, shorts=()) -> None:
         with self.transaction() as db:
             target, scan_id = job["target"], job["scan_id"]
             db.executemany("INSERT INTO evaluations VALUES (?, ?, ?, ?, ?)",
@@ -398,6 +412,12 @@ class Library:
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, (target, move["ply"], move["position"], move["played"], encode(move), move["loss_cp"], move["clock"]))
                 db.execute("INSERT INTO jobs(scan_id, stage, target) VALUES (?, 'detail', ?)", (scan_id, result.lastrowid))
+            if shorts:
+                db.executemany("""
+                    INSERT INTO shorts_ideas(scan_game, ply, move, best_san, played_san, was_played, eval_cp, gap_cp, depth)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [(target, *idea) for idea in shorts])
+                db.execute("INSERT INTO jobs(scan_id, stage, target) VALUES (?, 'shorts_maia', ?)", (scan_id, target))
             db.execute("UPDATE scans SET analyzed=analyzed+1, candidates=candidates+? WHERE id=?", (len(candidates), scan_id))
             db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
 
@@ -448,6 +468,31 @@ class Library:
         with self.transaction() as db:
             db.execute("INSERT OR IGNORE INTO policies VALUES (?, ?)", (identity, encode(moves)))
         return self.policy(identity)
+
+    def pending_shorts(self, scan_game: int) -> list[tuple[int, str]]:
+        return [tuple(row) for row in self.connection().execute(
+            "SELECT ply, move FROM shorts_ideas WHERE scan_game=? ORDER BY ply", (scan_game,)
+        )]
+
+    def finish_shorts(self, job: dict, matches: list[tuple[int, float]]) -> None:
+        with self.transaction() as db:
+            target = job["target"]
+            db.executemany("UPDATE shorts_ideas SET probability=? WHERE scan_game=? AND ply=?",
+                           [(probability, target, ply) for ply, probability in matches])
+            db.execute("DELETE FROM shorts_ideas WHERE scan_game=? AND probability IS NULL", (target,))
+            db.execute("UPDATE jobs SET state='done' WHERE id=?", (job["id"],))
+
+    def shorts_page(self, offset: int, limit: int) -> list[dict]:
+        return [dict(row) for row in self.connection().execute("""
+            SELECT ideas.*, games.white, games.black
+            FROM shorts_ideas AS ideas
+            JOIN scan_games ON scan_games.id=ideas.scan_game
+            JOIN games ON games.id=scan_games.game_id
+            WHERE ideas.probability IS NOT NULL
+            ORDER BY (abs(ideas.eval_cp)<100 OR ideas.was_played) DESC,
+                     ideas.probability, ideas.gap_cp DESC, ideas.scan_game DESC, ideas.ply
+            LIMIT ? OFFSET ?
+        """, (limit, offset))]
 
     def finish_maia(self, job: dict, before: str, after: str, probability: float) -> None:
         with self.transaction() as db:

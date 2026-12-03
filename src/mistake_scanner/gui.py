@@ -91,6 +91,7 @@ class Window(QMainWindow):
         self.review.open_library.connect(lambda: self.show_page(1))
         self.review.open_scanner.connect(self._start_from_analysis)
         self.browser.opened.connect(self.open_game)
+        self.browser.position_opened.connect(self._open_position)
         self.browser.review_requested.connect(self._begin_review)
         self.review.review_next.connect(self._mark_reviewed_next)
         self.review.review_stop.connect(self._stop_review)

@@ -14,7 +14,7 @@ from .engines import EngineManager
 from .maia import CHECKPOINT_NAME, MaiaProcess, download_checkpoint
 from .model import SPEEDS, GameFilter, SearchSettings, Source, data_directory
 from .network import Network
-from .runner import Runner
+from .runner import MAIA_STAGES, Runner
 
 
 def parse(argv=None):
@@ -56,6 +56,7 @@ def parse(argv=None):
     scan.add_argument("--eco", default="")
     scan.add_argument("--username", default="")
     scan.add_argument("--clocks", action="store_true")
+    scan.add_argument("--shorts-ideas", action="store_true", default=None, help="Find rare Stockfish best moves with Maia 2600")
     scan.add_argument("--maia-model", type=Path)
     resume = sub.add_parser("resume", help="Resume or retry a stored scan")
     resume.add_argument("scan", type=int)
@@ -89,7 +90,7 @@ def follow(library: Library, runner: Runner, scan_id: int) -> int:
             engines = any(jobs.get((stage, state), 0) for stage in ("discovery", "detail") for state in ("running", "pending"))
             limited = scan["game_limit"] and scan["selected"] >= scan["game_limit"]
             intake = not limited and any(s["state"] in ("running", "pending") for s in sources)
-            maia = runner.maia_ready and any(jobs.get(("maia", state), 0) for state in ("running", "pending"))
+            maia = runner.maia_ready and any(jobs.get((stage, state), 0) for stage in MAIA_STAGES for state in ("running", "pending"))
             if active["error"]:
                 raise RuntimeError(active["error"])
             if scan["state"] in ("complete", "paused", "canceled") or not (engines or intake or maia):
@@ -97,7 +98,7 @@ def follow(library: Library, runner: Runner, scan_id: int) -> int:
                 errors.extend(job["error"] for job in progress["errors"])
                 for error in errors:
                     print(error, file=sys.stderr)
-                if jobs.get(("maia", "pending"), 0) and not runner.maia_ready:
+                if any(jobs.get((stage, "pending"), 0) for stage in MAIA_STAGES) and not runner.maia_ready:
                     print("Verified Stockfish results saved. Maia is queued until the runtime and checkpoint are installed.")
                 return int(bool(errors))
             time.sleep(0.5)
@@ -174,6 +175,8 @@ def _main(args) -> int:
     for option in ("workers", "first_move", "discovery_depth", "detail_depth", "fast_depth", "hash_mb"):
         if getattr(args, option) is not None:
             base[option] = getattr(args, option)
+    if args.shorts_ideas is not None:
+        base["shorts_ideas"] = args.shorts_ideas
     rules = SearchSettings(**base)
     filters = GameFilter(args.min_rating, args.max_rating, "either" if args.either_rating else "both",
                          tuple(args.speed), None if args.rated is None else args.rated == "rated",

@@ -20,6 +20,7 @@ from ..acquisition import api_sources, archive_months, archive_sources, broadcas
 from ..maia import (CHECKPOINT_NAME, CHECKPOINT_SHA, CHECKPOINT_SIZE, MaiaProcess,
                     download_checkpoint, install_cpu_runtime, runtime_installed)
 
+from ..runner import MAIA_STAGES
 from ..model import SPEEDS, GameFilter, SearchSettings, Source, file_digest
 from ..network import Network
 from .theme import Task, button, cell, combo, error, label, spin, table
@@ -64,6 +65,7 @@ def edit_rules(parent, rules):
         "first_move": "First full move number to check for mistakes.",
         "affinity": "Assign search workers to physical CPU cores when the system supports it.",
         "below_normal": "Use lower process priority so other apps stay responsive.",
+        "shorts_ideas": "Check Stockfish’s top two moves at each position and use Maia at 2600 to find rare best moves. This increases scan time. Find matches in Library → Shorts ideas.",
     }
     for field in fields(rules):
         value = getattr(rules, field.name)
@@ -71,7 +73,8 @@ def edit_rules(parent, rules):
             name, lower, upper = RULE_FIELDS[field.name]
             widget = spin(value, lower, upper)
         else:
-            name = "Assign workers to physical cores" if field.name == "affinity" else "Run below normal priority"
+            name = {"affinity": "Assign workers to physical cores", "below_normal": "Run below normal priority",
+                    "shorts_ideas": "Find shorts ideas"}[field.name]
             widget = QCheckBox()
             widget.setChecked(value)
         widget.setToolTip(tips[field.name])
@@ -835,7 +838,7 @@ class ScannerView(QWidget):
         if state == "running" and not active_intake and not (engine_active or engine_waiting):
             if errors:
                 description = "Needs attention · retry available"
-            elif jobs.get(("maia", "pending"), 0) and not self.runner.maia_ready:
+            elif any(jobs.get((stage, "pending"), 0) for stage in MAIA_STAGES) and not self.runner.maia_ready:
                 description = "Stockfish complete · awaiting Maia setup"
         self.status.setText(description)
         profile = row["profile"]
@@ -849,9 +852,9 @@ class ScannerView(QWidget):
         self.stockfish_status.setText(
             f"Stockfish · {stockfish_state} · {engine_active:,} active / {self.runner.capacity} workers · "
             f"{engine_waiting:,} queued · {jobs.get(('detail', 'done'), 0):,} of {row['candidates']:,} candidates searched")
-        waiting = jobs.get(("maia", "pending"), 0)
-        processing = jobs.get(("maia", "running"), 0)
-        maia_state = self._stage_state(state, processing, waiting, jobs.get(("maia", "failed"), 0),
+        waiting = sum(jobs.get((stage, "pending"), 0) for stage in MAIA_STAGES)
+        processing = sum(jobs.get((stage, "running"), 0) for stage in MAIA_STAGES)
+        maia_state = self._stage_state(state, processing, waiting, sum(jobs.get((stage, "failed"), 0) for stage in MAIA_STAGES),
                                        stockfish_state == "Complete", "Waiting for Stockfish",
                                        "Waiting for checkpoint setup" if not self.runner.maia_ready else "Queued")
         self.maia_progress.setText(f"Maia · {maia_state} · {waiting:,} waiting · {processing:,} in progress")

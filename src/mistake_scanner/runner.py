@@ -14,13 +14,14 @@ import psutil
 import zstandard
 
 from .acquisition import delete_cached, open_pgn, records
-from .analysis import EngineWorkers, analyse_critical, discover
+from .analysis import EngineWorkers, analyse_critical, discover, shorts_candidates
 from .database import Library
-from .maia import MaiaProcess, predict_mistake, round_rating, runtime_installed
-from .model import GameFilter, SearchSettings, Source
+from .maia import MaiaProcess, policy_key, predict_mistake, round_rating, runtime_installed
+from .model import GameFilter, SearchSettings, Source, board_at
 from .network import Interrupted, Network
 
 LOG = logging.getLogger(__name__)
+MAIA_STAGES = ("maia", "shorts_maia")
 
 
 def physical_cpus() -> list[int]:
@@ -129,7 +130,7 @@ class Runner:
         if workers == self.capacity:
             return
         with self.gate:
-            if any(job["stage"] != "maia" and not future.done() for future, job in self.futures.items()):
+            if any(job["stage"] not in MAIA_STAGES and not future.done() for future, job in self.futures.items()):
                 raise ValueError("Pause the active scans and wait for Stockfish before changing worker count.")
             self.engines.shutdown()
             self.pool.close()
@@ -140,7 +141,7 @@ class Runner:
         with self.gate:
             if self.maintenance:
                 raise ValueError("An engine operation is already active.")
-            if any(job["stage"] != "maia" and not future.done() for future, job in self.futures.items()):
+            if any(job["stage"] not in MAIA_STAGES and not future.done() for future, job in self.futures.items()):
                 raise ValueError("Pause scans and wait for the active Stockfish games before this engine operation.")
             self.maintenance = True
             self.pool.close()
@@ -185,8 +186,8 @@ class Runner:
     def active(self) -> dict:
         with self.gate:
             return {
-                "workers": sum(job["stage"] != "maia" and not f.done() for f, job in self.futures.items()),
-                "maia": any(job["stage"] == "maia" and not f.done() for f, job in self.futures.items()),
+                "workers": sum(job["stage"] not in MAIA_STAGES and not f.done() for f, job in self.futures.items()),
+                "maia": any(job["stage"] in MAIA_STAGES and not f.done() for f, job in self.futures.items()),
                 "transfer": dict(self.transfer), "error": self.last_error,
             }
 
@@ -209,11 +210,12 @@ class Runner:
 
     def _dispatch(self) -> None:
         prefer_detail = True
+        prefer_shorts = False
         try:
             while not self.stop.is_set():
                 with self.gate:
                     self.futures = {f: job for f, job in self.futures.items() if not f.done()}
-                    running = [job for job in self.futures.values() if job["stage"] != "maia"]
+                    running = [job for job in self.futures.values() if job["stage"] not in MAIA_STAGES]
                     if not self.maintenance and len(running) < self.capacity:
                         slots = self.capacity - len(running)
                         if self.pending_live and not any(job["stage"] == "live" for job in running):
@@ -230,9 +232,11 @@ class Runner:
                             self.futures[self.engines.submit(self._work, job)] = job
                             prefer_detail = job["stage"] != "detail"
                             stages = ("detail", "discovery") if prefer_detail else ("discovery", "detail")
-                    if self.maia_ready and not any(job["stage"] == "maia" for job in self.futures.values()):
-                        job = self.library.claim("maia")
+                    if self.maia_ready and not any(job["stage"] in MAIA_STAGES for job in self.futures.values()):
+                        first, second = reversed(MAIA_STAGES) if prefer_shorts else MAIA_STAGES
+                        job = self.library.claim(first) or self.library.claim(second)
                         if job is not None:
+                            prefer_shorts = job["stage"] == "maia"
                             self.futures[self.inference.submit(self._work, job)] = job
                 self.library.settle()
                 self.wakeup.wait(0.25)
@@ -250,12 +254,12 @@ class Runner:
             scan = self.library.scan(job["scan_id"])
             rules = SearchSettings(**scan["rules"])
             profile = scan["profile"]
-            mistake = self.library.mistake(job["target"]) if stage != "discovery" else None
+            mistake = self.library.mistake(job["target"]) if stage in ("detail", "maia") else None
             game = self.library.game(mistake["scan_game"] if mistake is not None else job["target"])
 
             if self.stop.is_set():
                 raise Interrupted()
-            if stage == "maia":
+            if stage in MAIA_STAGES:
                 checkpoint = self.checkpoint
                 if checkpoint is None:
                     raise Interrupted()
@@ -263,6 +267,9 @@ class Runner:
                     if self.maia is not None:
                         self.maia.close()
                     self.maia = self.maia_factory(checkpoint)
+                if stage == "shorts_maia":
+                    self._score_shorts(job, game)
+                    return
                 before, after, probability = predict_mistake(self.library, game, mistake, self.maia.predict)
                 self.library.finish_maia(job, before, after, probability)
                 return
@@ -281,7 +288,8 @@ class Runner:
             if stage == "discovery":
                 decisions = {}
                 traces, candidates, occurrences = discover(game, rules, search, decisions=decisions)
-                self.library.finish_discovery(job, game, traces, candidates, occurrences, decisions)
+                shorts = shorts_candidates(game, rules, search) if rules.shorts_ideas else ()
+                self.library.finish_discovery(job, game, traces, candidates, occurrences, decisions, shorts)
             else:
                 detail = analyse_critical(self.library, game, mistake, profile, rules, search)
                 elo = round_rating(game["white_elo"], game["black_elo"])
@@ -290,7 +298,7 @@ class Runner:
             self.library.release_job(job["id"])
         except Exception as exc:
             LOG.exception("Job %s (%s) failed", job["id"], stage)
-            if stage != "maia":
+            if stage not in MAIA_STAGES:
                 self.pool.discard()
             elif self.maia is not None:
                 self.maia.close()
@@ -298,6 +306,24 @@ class Runner:
             self.library.fail_job(job["id"], f"{type(exc).__name__}: {exc}", pause_scan=engine_start_failed)
         finally:
             self.wakeup.set()
+
+    def _score_shorts(self, job: dict, game: dict) -> None:
+        matches = []
+        board = board_at(game["root"], [])
+        current = 0
+        for ply, move in self.library.pending_shorts(job["target"]):
+            if self.stop.is_set():
+                raise Interrupted()
+            for actual in game["moves"][current:ply - 1]:
+                board.push_uci(actual)
+            current = ply - 1
+            identity = policy_key(board, 2600, 2600)
+            policy = self.library.policy(identity)
+            if policy is None:
+                policy = self.library.save_policy(identity, self.maia.predict(board, 2600, 2600))
+            if policy[move] < 0.01:
+                matches.append((ply, policy[move]))
+        self.library.finish_shorts(job, matches)
 
     def _intake(self) -> None:
         try:
