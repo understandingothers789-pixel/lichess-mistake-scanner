@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from .model import GameFilter, SearchSettings, Source, Variation, encode
+from .model import GameFilter, SearchSettings, Source, Variation, board_at, encode, position_key
 
 SCHEMA = """
 CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -103,6 +103,24 @@ DISCOVERY_METADATA = f"""
 """
 
 
+SHORTLIST_STATES = ("To review", "Ready", "Published")
+
+# Names used in historical PGNs, including the PGN Mentor collections.
+LEGEND_ALIASES = {
+    "Magnus Carlsen": ("Magnus Carlsen", "Carlsen,M", "Carlsen, M", "Carlsen, M.",
+                       "Carlsen,Magnus", "Carlsen, Magnus"),
+    "Bobby Fischer": ("Bobby Fischer", "Robert James Fischer", "Robert Fischer", "Fischer, Robert James",
+                     "Fischer, Robert", "Fischer, Bobby", "Fischer,R", "Fischer, R", "Fischer, R."),
+    "Mikhail Tal": ("Mikhail Tal", "Mihail Tal", "Tal, Mikhail", "Tal, Mihail", "Tal,Mihail",
+                    "Tal,Mikhail", "Tal,M", "Tal, M", "Tal, M."),
+    "Garry Kasparov": ("Garry Kasparov", "Gary Kasparov", "Kasparov, Garry", "Kasparov, Gary",
+                       "Kasparov,G", "Kasparov, G", "Kasparov, G."),
+}
+_LEGEND_NAMES = [(alias.lower(), player) for player, aliases in LEGEND_ALIASES.items() for alias in aliases]
+_LEGEND_VALUES = ", ".join("(?, ?)" for _ in _LEGEND_NAMES)
+_LEGEND_PARAMS = [value for pair in _LEGEND_NAMES for value in pair]
+
+
 def _decoded(row, *names) -> dict | None:
     if row is None:
         return None
@@ -158,7 +176,7 @@ class Library:
                 scan_game INTEGER NOT NULL REFERENCES scan_games(id),
                 ply INTEGER NOT NULL, move TEXT NOT NULL, best_san TEXT NOT NULL,
                 played_san TEXT NOT NULL, was_played INTEGER NOT NULL, eval_cp INTEGER NOT NULL,
-                gap_cp INTEGER NOT NULL, depth INTEGER NOT NULL, probability REAL,
+                gap_cp INTEGER NOT NULL, depth INTEGER NOT NULL, probability REAL, runner_up TEXT,
                 PRIMARY KEY (scan_game, ply)
             )
         """)
@@ -178,6 +196,20 @@ class Library:
         db.execute("""
             CREATE INDEX IF NOT EXISTS shorts_matches_kind ON shorts_matches(kind, scan_game, ply) WHERE verified=1
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS shorts_shortlist (
+                position TEXT PRIMARY KEY, scan_game INTEGER NOT NULL REFERENCES scan_games(id),
+                ply INTEGER NOT NULL, sort_order INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'To review', notes TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS shortlist_order ON shorts_shortlist(sort_order)")
+        db.execute("CREATE INDEX IF NOT EXISTS games_white_name ON games(lower(trim(white)))")
+        db.execute("CREATE INDEX IF NOT EXISTS games_black_name ON games(lower(trim(black)))")
+        if "runner_up" not in {row["name"] for row in db.execute("PRAGMA table_info(shorts_ideas)")}:
+            with self.transaction() as writer:
+                if "runner_up" not in {row["name"] for row in writer.execute("PRAGMA table_info(shorts_ideas)")}:
+                    writer.execute("ALTER TABLE shorts_ideas ADD COLUMN runner_up TEXT")
         db.execute("""
             CREATE TABLE IF NOT EXISTS game_review_progress (
                 scan_game INTEGER PRIMARY KEY REFERENCES scan_games(id) ON DELETE CASCADE,
@@ -425,8 +457,8 @@ class Library:
                 db.execute("INSERT INTO jobs(scan_id, stage, target) VALUES (?, 'detail', ?)", (scan_id, result.lastrowid))
             if shorts:
                 db.executemany("""
-                    INSERT INTO shorts_ideas(scan_game, ply, move, best_san, played_san, was_played, eval_cp, gap_cp, depth)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO shorts_ideas(scan_game, ply, move, best_san, played_san, was_played, eval_cp, gap_cp, depth, runner_up)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [(target, *idea) for idea in shorts])
                 db.execute("""
                     INSERT INTO shorts_matches(scan_game, ply, kind, evidence, verified)
@@ -487,7 +519,7 @@ class Library:
 
     def pending_shorts(self, scan_game: int) -> list[dict]:
         return [dict(row) for row in self.connection().execute(
-            "SELECT ply, move, gap_cp FROM shorts_ideas WHERE scan_game=? ORDER BY ply", (scan_game,)
+            "SELECT ply, move, gap_cp, runner_up FROM shorts_ideas WHERE scan_game=? ORDER BY ply", (scan_game,)
         )]
 
     def finish_shorts(self, job: dict, rare: list, matches: list) -> None:
@@ -552,6 +584,95 @@ class Library:
             ORDER BY {order} ideas.gap_cp DESC, ideas.scan_game DESC, ideas.ply
             LIMIT ? OFFSET ?
         """, (*args, limit, offset))]
+
+    def save_shortlist_position(self, scan_game: int, ply: int) -> bool:
+        game = self.game(scan_game)
+        if game is None or not 0 <= ply <= len(game["moves"]):
+            raise ValueError("The source position is unavailable.")
+        position = position_key(board_at(game["root"], game["moves"], ply))
+        with self.transaction() as db:
+            result = db.execute("""
+                INSERT OR IGNORE INTO shorts_shortlist(position, scan_game, ply, sort_order)
+                VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM shorts_shortlist))
+            """, (position, scan_game, ply))
+            return bool(result.rowcount)
+
+    def shortlist_page(self, offset: int, limit: int, status: str = "") -> list[dict]:
+        where = "WHERE shortlist.status=?" if status else ""
+        args = (status, limit, offset) if status else (limit, offset)
+        return [dict(row) for row in self.connection().execute(f"""
+            SELECT shortlist.*, games.white, games.black, games.day
+            FROM shorts_shortlist AS shortlist
+            JOIN scan_games ON scan_games.id=shortlist.scan_game
+            JOIN games ON games.id=scan_games.game_id
+            {where}
+            ORDER BY shortlist.sort_order LIMIT ? OFFSET ?
+        """, args)]
+
+    def edit_shortlist_position(self, position: str, status: str, notes: str) -> None:
+        if status not in SHORTLIST_STATES:
+            raise ValueError("Unknown shortlist status.")
+        with self.transaction() as db:
+            db.execute("UPDATE shorts_shortlist SET status=?, notes=? WHERE position=?",
+                       (status, notes, position))
+
+    def remove_shortlist_position(self, position: str) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM shorts_shortlist WHERE position=?", (position,))
+
+    def move_shortlist_position(self, position: str, direction: int) -> None:
+        compare, order = ("<", "DESC") if direction < 0 else (">", "ASC")
+        with self.transaction() as db:
+            current = db.execute("SELECT sort_order FROM shorts_shortlist WHERE position=?", (position,)).fetchone()
+            if current is None:
+                return
+            neighbor = db.execute(f"""
+                SELECT position, sort_order FROM shorts_shortlist WHERE sort_order {compare} ?
+                ORDER BY sort_order {order} LIMIT 1
+            """, (current["sort_order"],)).fetchone()
+            if neighbor is not None:
+                db.executemany("UPDATE shorts_shortlist SET sort_order=? WHERE position=?", [
+                    (neighbor["sort_order"], position), (current["sort_order"], neighbor["position"]),
+                ])
+
+    def legend_positions(self, offset: int, limit: int) -> list[dict]:
+        # Keep the small set of named players on the outside of the indexed lookups.
+        return [_decoded(row, "choices") for row in self.connection().execute(f"""
+            WITH names(alias, player) AS (VALUES {_LEGEND_VALUES}),
+            tracked(game_id, player, side) AS (
+                SELECT games.id, names.player, 'w'
+                FROM names CROSS JOIN games ON lower(trim(games.white))=names.alias
+                UNION ALL
+                SELECT games.id, names.player, 'b'
+                FROM names CROSS JOIN games ON lower(trim(games.black))=names.alias
+            ),
+            moves AS (
+                SELECT o.position, t.player, o.played, MIN(o.ply) AS earliest
+                FROM tracked t CROSS JOIN occurrences o ON o.game_id=t.game_id
+                WHERE substr(o.position, instr(o.position, ' ')+1, 1)=t.side
+                GROUP BY o.position, t.player, o.played
+            )
+            SELECT position, json_group_array(json_object('player', player, 'move', played)) AS choices
+            FROM moves
+            GROUP BY position
+            HAVING COUNT(DISTINCT player)>1 AND COUNT(DISTINCT played)>1
+            ORDER BY MIN(earliest) DESC, position
+            LIMIT ? OFFSET ?
+        """, (*_LEGEND_PARAMS, limit, offset))]
+
+    def legend_games(self, position: str, limit: int = 100) -> list[dict]:
+        return [dict(row) for row in self.connection().execute(f"""
+            WITH names(alias, player) AS (VALUES {_LEGEND_VALUES})
+            SELECT names.player, games.white, games.black, games.day, o.played, MIN(o.ply) AS ply,
+                   (SELECT MAX(id) FROM scan_games WHERE game_id=games.id) AS scan_game
+            FROM occurrences o JOIN games ON games.id=o.game_id
+            JOIN names ON names.alias=lower(trim(CASE WHEN ?='w' THEN games.white ELSE games.black END))
+            WHERE o.position=?
+            GROUP BY o.game_id, o.played
+            ORDER BY ROW_NUMBER() OVER (
+                PARTITION BY names.player, o.played ORDER BY games.day DESC, o.game_id
+            ), names.player, games.day DESC, o.game_id, o.played LIMIT ?
+        """, (*_LEGEND_PARAMS, position.split()[1], position, limit))]
 
     def finish_maia(self, job: dict, before: str, after: str, probability: float) -> None:
         with self.transaction() as db:

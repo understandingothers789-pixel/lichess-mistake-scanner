@@ -2,13 +2,13 @@
 
 Second Look Chess is a standalone Windows x64 desktop application for finding chess mistakes in Lichess games. It streams games, records Stockfish analysis in a local SQLite library, and uses Maia 3 79M to rank verified mistakes by how likely a human at the relevant rating was to play them. Open a discovery to see its game, engine lines, and probabilities immediately.
 
-[**Download Second Look Chess v0.1.30 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.30/SecondLookChess-v0.1.30-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.30/SecondLookChess-Python-v0.1.30.zip) · [What changed in v0.1.30](CHANGELOG.md#v0130)
+[**Download Second Look Chess v0.1.31 for Windows 11 x64**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.31/SecondLookChess-v0.1.31-windows-x64.zip) · [**Download the Python edition**](https://github.com/understandingothers789-pixel/lichess-mistake-scanner/releases/download/v0.1.31/SecondLookChess-Python-v0.1.31.zip) · [What changed in v0.1.31](CHANGELOG.md#v0131)
 
-The Windows release includes the Maia CPU runtime. Extract the whole ZIP, open the `SecondLookChess-v0.1.30` folder, and launch `SecondLookChess.exe`. Use **Scanner → Download model** to fetch the verified checkpoint.
+The Windows release includes the Maia CPU runtime. Extract the whole ZIP, open the `SecondLookChess-v0.1.31` folder, and launch `SecondLookChess.exe`. Use **Scanner → Download model** to fetch the verified checkpoint.
 
 ## If Smart App Control blocks the Windows build
 
-Download the **Python edition**. Install **Python 3.12 x64** with the launcher from python.org, extract the ZIP, and open PowerShell in the extracted `SecondLookChess-Python-v0.1.30` folder. [Official Python 3.12 Windows installer](https://www.python.org/downloads/release/python-31210/)
+Download the **Python edition**. Install **Python 3.12 x64** with the launcher from python.org, extract the ZIP, and open PowerShell in the extracted `SecondLookChess-Python-v0.1.31` folder. [Official Python 3.12 Windows installer](https://www.python.org/downloads/release/python-31210/)
 
 ~~~powershell
 py -3.12 launch.py
@@ -86,6 +86,10 @@ Choose an idea type in the results window. The best move must lead Stockfish’s
 
 Maia estimates use the same rating for both players. Reanalyze a previously scanned game to search it for the new idea types.
 
+Use **Save to shortlist** from an idea, a Legends source game, or the board while viewing a game’s main line. Open **Library → Shorts ideas → Shortlist** to edit notes, set a status, reorder entries, and reopen a saved position. Saving the same position twice keeps the original entry and notes.
+
+Open **Same position, different legends** in the Shorts ideas window to compare the moves Carlsen, Fischer, Tal, and Kasparov played from shared positions. Scan PGNs from at least two of the players first. The comparison uses positions already recorded by scans, including the side to move, castling rights, and available en passant capture. Select a match to see which games it came from and open the board before the selected player’s move.
+
 ## Search behavior
 
 Discovery defaults to eight separate single-threaded Stockfish processes with 32 MiB of Hash each. Discovery and verification share this worker limit. Workers run below normal priority. Optional affinity uses physical-core topology when the platform exposes it. Discovery uses depth 12 and switches to depth 4 after the same side has been decisively ahead for six consecutive plies. A shallow collapse triggers a deeper search. The fast mode can miss tactics.
@@ -121,7 +125,7 @@ Run on Windows x64 from the repository:
 .\scripts\build-windows.ps1
 ~~~
 
-The build script uses a hash-locked dependency list, runs the test suite, and produces a versioned ZIP such as `dist\SecondLookChess-v0.1.30-windows-x64.zip`. Extract the entire directory and launch `SecondLookChess.exe`. This is an unsigned portable build. Keep the included runtime directory with the executable. For a larger bundle with the optional Maia CPU runtime, pass `-WithMaia` to **both** setup and build. The verified checkpoint is still downloaded separately. See [third-party notices](THIRD_PARTY.md) for distribution obligations.
+The build script uses a hash-locked dependency list, runs the test suite, and produces a versioned ZIP such as `dist\SecondLookChess-v0.1.31-windows-x64.zip`. Extract the entire directory and launch `SecondLookChess.exe`. This is an unsigned portable build. Keep the included runtime directory with the executable. For a larger bundle with the optional Maia CPU runtime, pass `-WithMaia` to **both** setup and build. The verified checkpoint is still downloaded separately. See [third-party notices](THIRD_PARTY.md) for distribution obligations.
 
 The Windows CI workflow builds the portable bundle on standard runs. Its manual options exercise the live Windows engine downloader and separately build an official revision on an isolated MSYS2 toolchain. Run automated tests locally with `.\.venv\Scripts\python.exe -m pytest -q`. Set `STOCKFISH_EXE` to run real UCI and depth-20 tests, `MAIA_CHECKPOINT` to run real Maia inference tests, `STOCKFISH_WINDOWS_ZIP` to inspect an official package's x64 executable, and `LIVE_LICHESS=1` for bounded live public acquisition tests. These integration checks are skipped when their inputs are absent.
 

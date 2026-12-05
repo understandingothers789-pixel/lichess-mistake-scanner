@@ -3,11 +3,12 @@ from __future__ import annotations
 import chess
 from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..model import SPEEDS, move_position
 from .review import NAMES, _clock, _prob, export_ui
+from .shorts import ShortsDialog
 from .theme import ACCENT, AMBER, MUTED, Task, button, cell, combo, label, table, time_control_label
 
 PAGE = 80
@@ -59,7 +60,7 @@ class LibraryView(QWidget):
         self.export_selected = button("Export selected", lambda: self._export(False), tip="Save the highlighted games or findings to a file.")
         self.export_filtered = button("Export filtered collection", lambda: self._export(True), tip="Save every match for the current filters, including other pages.")
         heading.addWidget(button("Shorts ideas", self._shorts_dialog,
-                                 tip="Browse short video ideas from scans with Find shorts ideas enabled."))
+                                 tip="Browse ideas, save positions, and compare games by famous players."))
         heading.addWidget(self.export_selected)
         heading.addWidget(self.export_filtered)
         outer.addLayout(heading)
@@ -463,92 +464,11 @@ class LibraryView(QWidget):
         self.refresh(force=True)
 
     def _shorts_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Shorts ideas")
-        dialog.resize(1040, 490)
-        layout = QVBoxLayout(dialog)
-        categories = (
-            ("Rare best move", "rare", "Maia 2600 gives the best move less than 1%. "
-             "Positions within one pawn of equality or where the best move was played appear first."),
-            ("Only move that saves", "save", "The best move keeps the position within half a pawn of equal, "
-             "and the next best move leaves the mover at least 1.50 pawns worse."),
-            ("Tempting mistake", "trap", "Maia 2600’s most likely move costs at least a pawn compared with the best move."),
-            ("Three plausible moves", "three_choices", "Maia 2600’s favorite must outrank Stockfish’s best move. "
-             "Both alternatives get at least 20%, and Stockfish’s best move leads both by at least half a pawn."),
-            ("Rarer at 2600", "rating_reversal", "Maia 1600 gives the best move at least twice the probability and "
-             "at least 10 percentage points more than Maia 2600 does."),
-        )
-        selector = combo([(name, kind) for name, kind, _ in categories])
-        selector.setAccessibleName("Shorts idea type")
-        layout.addWidget(selector)
-        description = label("", "muted", wrap=True)
-        layout.addWidget(description)
-        results = table(["Game", "Ply", "Best move", "Played move", "Eval for mover", "Lead", "Why it matches"])
-        results.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(results)
-        status = label("", "muted", wrap=True)
-        layout.addWidget(status)
-        controls = QHBoxLayout()
-        layout.addLayout(controls)
-        rows, offset, selected = [], 0, None
-
-        def show(delta=0, *, reset=False):
-            nonlocal rows, offset
-            offset = 0 if reset else max(0, offset + delta)
-            _, kind, explanation = categories[selector.currentIndex()]
-            description.setText(explanation)
-            page = self.library.shorts_page(offset, PAGE + 1, kind=kind)
-            rows = page[:PAGE]
-            results.setRowCount(len(rows))
-            for row, idea in enumerate(rows):
-                evidence = idea["evidence"]
-                if kind == "rare":
-                    probability = f"{idea['probability']:.2%}"
-                    reason = "Maia 2600 " + ("<1%" if probability == "1.00%" else probability)
-                elif kind == "save":
-                    reason = f"Runner-up {((idea['eval_cp'] - idea['gap_cp']) / 100):+.2f}"
-                elif kind == "trap":
-                    bound = "≥" if evidence["lower_bound"] else ""
-                    played = " · Played" if evidence["played"] else ""
-                    reason = (f"{evidence['san']} ({evidence['probability']:.1%}) loses "
-                              f"{bound}{evidence['loss_cp'] / 100:.2f}{played}")
-                elif kind == "three_choices":
-                    favorite, other = evidence["choices"]
-                    reason = (f"{favorite['san']} ({favorite['probability']:.1%}, Maia’s pick) / "
-                              f"{other['san']} ({other['probability']:.1%})")
-                else:
-                    reason = f"1600 {evidence['at_1600']:.1%} · 2600 {evidence['at_2600']:.1%}"
-                values = (f"{idea['white'] or 'White'} vs {idea['black'] or 'Black'}", idea["ply"], idea["best_san"],
-                          idea["played_san"], f"{idea['eval_cp'] / 100:+.2f}", f"{idea['gap_cp'] / 100:.2f}", reason)
-                for column, value in enumerate(values):
-                    results.setItem(row, column, cell(value, ACCENT if column == 2 and idea["was_played"] else None, str(value)))
-            previous.setEnabled(offset > 0)
-            following.setEnabled(len(page) > PAGE)
-            open_position.setEnabled(bool(rows))
-            if rows:
-                results.selectRow(0)
-                status.setText(f"Results {offset + 1:,}–{offset + len(rows):,}")
-            else:
-                status.setText("No matches yet. Enable Find shorts ideas in Scanner → Search settings, then run a scan or reanalyze a game with Maia configured.")
-
-        def open_selected():
-            nonlocal selected
-            row = results.currentRow()
-            if 0 <= row < len(rows):
-                selected = rows[row]
-                dialog.accept()
-
-        previous = button("Previous", lambda: show(-PAGE))
-        following = button("Next", lambda: show(PAGE))
-        open_position = button("Open position", open_selected, role="primary")
-        for control in (previous, following, button("Refresh", lambda: show()), open_position):
-            controls.addWidget(control)
-        results.cellDoubleClicked.connect(open_selected)
-        selector.currentIndexChanged.connect(lambda: show(reset=True))
-        show()
+        dialog = ShortsDialog(self.library, self)
         dialog.exec()
-        if selected is not None:
-            self.position_opened.emit(selected["scan_game"], selected["ply"] - 1)
+        if dialog.target is not None:
+            self.position_opened.emit(*dialog.target)
+        dialog.deleteLater()
 
     def _open_selected(self):
         actual = self._result_table(self._result_view())

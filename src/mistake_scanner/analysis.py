@@ -211,8 +211,8 @@ def discover(game: dict, rules: SearchSettings, search, *, decisions=None) -> tu
         move = chess.Move.from_uci(actual)
         moving = board.turn
         eligible = board.fullmove_number >= rules.first_move
-        prior_key = position_key(board)
         if eligible:
+            prior_key = position_key(board)
             occurrences.append((ply, prior_key, actual))
 
         depth = rules.fast_depth if adaptive.fast else rules.discovery_depth
@@ -283,8 +283,11 @@ def shorts_candidates(game: dict, rules: SearchSettings, search) -> list[tuple]:
                 next_score = second.score.for_turn(board.turn).cp
                 if top is not None and next_score is not None and top - next_score >= 50:
                     move = chess.Move.from_uci(best.pv[0])
-                    candidates.append((ply, move.uci(), board.san(move), board.san(chess.Move.from_uci(actual)),
-                                       int(move.uci() == actual), top, top - next_score, min(best.depth, second.depth)))
+                    was_played = move.uci() == actual
+                    best_san = board.san(move)
+                    played_san = best_san if was_played else board.san(chess.Move.from_uci(actual))
+                    candidates.append((ply, move.uci(), best_san, played_san, int(was_played),
+                                       top, top - next_score, min(best.depth, second.depth), second.pv[0]))
         board.push_uci(actual)
     return candidates
 

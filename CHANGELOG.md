@@ -1,5 +1,11 @@
 # What changed
 
+## v0.1.31
+
+- Save Shorts positions to an ordered shortlist with notes and To review, Ready, or Published status.
+- Compare positions where Carlsen, Fischer, Tal, or Kasparov faced the same board and chose different moves.
+- Reuse Stockfish’s runner-up score when it is also Maia’s favorite to avoid a redundant search.
+
 ## v0.1.30
 
 - Three plausible moves requires two alternatives with at least 20% Maia 2600 probability each, including Maia’s favorite. The favorite must outrank Stockfish’s best move in Maia probability.

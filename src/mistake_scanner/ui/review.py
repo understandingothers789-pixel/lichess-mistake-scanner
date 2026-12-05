@@ -237,6 +237,9 @@ class Review(QWidget):
         lower = QHBoxLayout()
         lower.addWidget(self.bottom_player, 1)
         self.board_position = label("Starting position", "muted")
+        self.save_shortlist = button("Save to shortlist", self._save_shortlist,
+                                     tip="Save this main-line position in Library → Shorts ideas → Shortlist.")
+        lower.addWidget(self.save_shortlist)
         lower.addWidget(self.board_position)
         board_layout.addLayout(lower)
         self.review_bar = QWidget()
@@ -636,6 +639,11 @@ class Review(QWidget):
             for col, value in enumerate((number, status + reason, _prob(moment["probability"]))):
                 self.moment_table.setItem(row, col, cell(value, AMBER if col == 1 else None, NAMES[moment["state"]]))
 
+    def _save_shortlist(self):
+        if self.game and not self.step:
+            saved = self.library.save_shortlist_position(self.game["scan_game"], self.ply)
+            self.info.emit("Saved to the shortlist." if saved else "This position is already on the shortlist.")
+
     def _explore_board(self):
         self.explore = True
         self._render()
@@ -742,6 +750,7 @@ class Review(QWidget):
         game = self.game or {}
         self.open_source.setVisible(bool(game.get("broadcast_url") or (game.get("site") or "").startswith("https://lichess.org/")))
         self.reanalysis_button.setVisible(bool(self.game))
+        self.save_shortlist.setVisible(bool(self.game and not self.step))
         self.export_button.setVisible(bool(self.game))
         self.bookmark.setEnabled(self.game is not None)
         self.reviewed.setEnabled(self.game is not None)

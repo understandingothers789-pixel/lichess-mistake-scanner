@@ -343,10 +343,11 @@ class Runner:
 
             ranked = sorted(policy, key=lambda uci: (-policy[uci], uci))
             bait = ranked[0]
-            if bait != move:
+            is_runner_up = bait == row["runner_up"]
+            if bait != move and (gap >= 100 or not is_runner_up):
                 evidence = {"move": bait, "san": board.san(chess.Move.from_uci(bait)),
                             "probability": policy[bait], "played": bait == game["moves"][ply - 1],
-                            "loss_cp": gap, "lower_bound": True}
+                            "loss_cp": gap, "lower_bound": not is_runner_up}
                 matches.append((ply, "trap", evidence, gap >= 100))
 
             alternatives = [uci for uci in ranked if uci != move][:2]

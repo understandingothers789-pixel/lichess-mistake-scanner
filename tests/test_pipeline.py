@@ -77,11 +77,14 @@ def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, f
             ply = len(board.move_stack)
             if move == "c2c3" and ply == 4:
                 return [Variation((move,), Score(cp=0), depth)]
-            if move == "d2d4" and ply in (0, 2):
-                return [Variation((move,), Score(cp=30 if ply == 0 else 71), depth)]
+            if move == "d2d4" and ply == 0:
+                return [Variation((move,), Score(cp=30), depth)]
+            if move == "d2d4" and ply == 2:
+                raise AssertionError("The runner-up has already been scored and must not be searched again.")
             if count == 2 and ply < 5:
                 best = ("e2e4", "e7e5", "b1c3", "b8c6", "d2d3")[ply]
-                second = next(move.uci() for move in board.legal_moves if move.uci() != best)
+                second = ("d2d4" if ply == 2 else
+                          next(move.uci() for move in board.legal_moves if move.uci() != best))
                 sign = 1 if board.turn else -1
                 top = (150, 30, 170, 20, 20)[ply]
                 gap = 180 if ply == 1 else 50
@@ -151,6 +154,69 @@ def test_shorts_scan_finds_all_five_ideas_and_checks_thresholds(tmp_path, pgn, f
         assert library.scan(scan_id)["analyzed"] == 1
     finally:
         runner.close()
+
+
+def test_legend_positions_and_shortlist_reuse_scanned_games(tmp_path, fake_profile):
+    pgn = tmp_path / "legends.pgn"
+    pgn.write_text("""[White "Carlsen,M"]
+[Black "Tal, Mihail"]
+[Result "*"]
+
+1. e4 e5 *
+
+[White "Fischer, Robert James"]
+[Black "Kasparov, Gary"]
+[Result "*"]
+
+1. e4 c5 *
+
+[White "Kasparov,Georgy"]
+[Black "Club Player"]
+[Result "*"]
+
+1. d4 d5 *
+""", encoding="utf-8")
+    library = Library(tmp_path / "library.sqlite3")
+    rules = SearchSettings(workers=1)
+    filters = GameFilter()
+    scan = library.create_scan("Legends", [Source.local(pgn)], filters, rules, fake_profile, 0)
+    source = library.ready_source()["id"]
+    with pgn.open(encoding="utf-8") as stream:
+        for index, game, _ in records(stream, filters):
+            assert library.import_game(source, scan, game, index)
+            job = library.claim("discovery")
+            board = chess.Board(game["root"])
+            occurrences = []
+            for ply, move in enumerate(game["moves"], 1):
+                occurrences.append((ply, position_key(board), move))
+                board.push_uci(move)
+            library.finish_discovery(job, game, [], [], occurrences, {})
+
+    # Only the position after e4 qualifies. The named White players both played e4,
+    # and Georgy Kasparov must not count as Garry Kasparov.
+    match, = library.legend_positions(0, 10)
+    assert {(choice["player"], choice["move"]) for choice in match["choices"]} == {
+        ("Mikhail Tal", "e7e5"), ("Garry Kasparov", "c7c5"),
+    }
+    tal, kasparov = sorted(library.legend_games(match["position"]), key=lambda row: row["scan_game"])
+    assert tal["player"] == "Mikhail Tal" and kasparov["player"] == "Garry Kasparov"
+    assert tal["ply"] == kasparov["ply"] == 2
+
+    assert library.save_shortlist_position(tal["scan_game"], 1)
+    assert not library.save_shortlist_position(kasparov["scan_game"], 1)
+    assert library.save_shortlist_position(kasparov["scan_game"], 0)
+    first, second = library.shortlist_page(0, 10)
+    assert first["scan_game"] == tal["scan_game"]
+    library.edit_shortlist_position(first["position"], "Ready", "Compare with Kasparov’s c5.")
+    library.move_shortlist_position(second["position"], -1)
+
+    reopened = Library(library.path)
+    assert [row["position"] for row in reopened.shortlist_page(0, 10)] == [second["position"], first["position"]]
+    ready, = reopened.shortlist_page(0, 10, "Ready")
+    assert ready["notes"] == "Compare with Kasparov’s c5."
+    reopened.remove_shortlist_position(ready["position"])
+    assert reopened.shortlist_page(0, 10, "Ready") == []
+    assert reopened.game(tal["scan_game"]) is not None
 
 
 def test_restart_deduplicates_game_and_preserves_review(tmp_path, pgn, fake_profile):
