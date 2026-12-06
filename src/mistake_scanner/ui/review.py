@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..analysis import retained_outcome
 from ..exports import san_line, write_export
-from ..model import Score, SearchSettings, Variation, board_at, move_position, position_key
+from ..model import Score, SearchSettings, Variation, move_position, position_key
 from .board import BoardWidget, EvalGraph
 from .preview import VariationPreview
 from .theme import ACCENT, AMBER, MAIA, MUTED, Task, button, cell, error, label, score_color, table, time_control_label
@@ -126,6 +126,7 @@ class Review(QWidget):
         self.comparison_timer.setInterval(100)
         self.comparison_timer.timeout.connect(self._poll_comparison)
         self.game = None
+        self.mainline_board = chess.Board()
         self.explore = False
         self.scan = None
         self.moments = []
@@ -480,6 +481,7 @@ class Review(QWidget):
         if self.game is None:
             return
         self.scan = self.library.scan(self.game["scan_id"])
+        self.mainline_board = chess.Board(self.game["root"])
         self.fast_depth = self.scan["rules"]["fast_depth"]
         self.last_signature = None
         saved = moment_id or (self.game["cursor_moment"] if ply is None else None)
@@ -658,8 +660,10 @@ class Review(QWidget):
         self.heading.setVisible(has_board)
         self.context.setVisible(self.game is not None)
         self.variation_preview.dismiss()
-        board = self._root()
-        if self.branch:
+        mainline = self._root()
+        board = mainline
+        if self.step:
+            board = mainline.copy()
             for move in self.branch[:self.step]:
                 board.push_uci(move)
         moment = self.current
@@ -683,7 +687,7 @@ class Review(QWidget):
         self.scan_scores.setVisible(can_inspect)
         self.scan_decision.setVisible(can_inspect)
         if can_inspect:
-            root = board_at(self.game["root"], self.game["moves"], move_ply - 1)
+            root = mainline if move_ply == self.ply + 1 else self._mainline_at(move_ply - 1)
             actual = root.san(chess.Move.from_uci(self.game["moves"][move_ply - 1]))
             self.position_label.setText(f"{root.fullmove_number}{'.' if root.turn else '…'} {actual}")
             saved_before = _score_text(*self._scan_score(move_ply - 1))
@@ -700,7 +704,7 @@ class Review(QWidget):
                 good = data["good_after" if after else "good_before"]
         else:
             self.summary.setText("" if self.game else "Open a game or discovery to analyze moves.")
-        self.lines_board = self._root()
+        self.lines_board = mainline
         live_lines = False
         if self.branch and not self.live_button.isChecked():
             score, hint = None, None
@@ -841,7 +845,7 @@ class Review(QWidget):
             self.comparison_error = "Select Stockfish in Engine Manager to compare this move."
         else:
             rules = SearchSettings(**self.library.setting("rules", {}))
-            before = board_at(self.game["root"], self.game["moves"], self.move_ply - 1)
+            before = self._mainline_at(self.move_ply - 1)
             played_move = self.game["moves"][self.move_ply - 1]
             self.comparison_future = self.runner.analyze_position(profile, rules, before, played_move=played_move)
             self.comparison_timer.start()
@@ -865,7 +869,7 @@ class Review(QWidget):
         elif self.comparison is not None:
             before, played, replies = self.comparison
             best, reply = before[0], replies[0]
-            root = board_at(self.game["root"], self.game["moves"], self.move_ply - 1)
+            root = self._mainline_at(self.move_ply - 1)
             best_move = root.san(chess.Move.from_uci(best.pv[0]))
             played_move = root.san(chess.Move.from_uci(played.pv[0]))
             text = (f"Live Stockfish · Best {best_move} {_score_text(best.score, best.depth)} · "
@@ -922,7 +926,7 @@ class Review(QWidget):
         return "Stockfish supplied no comparable scores"
 
     def _render_moment(self, moment, after):
-        root = board_at(self.game["root"], self.game["moves"], moment["ply"] - 1)
+        root = self._mainline_at(moment["ply"] - 1)
         actual = root.san(chess.Move.from_uci(moment["played"]))
         data = moment["detail"]
         best = root.san(chess.Move.from_uci(data["best"] if data else moment["discovery"]["best"]))
@@ -955,8 +959,16 @@ class Review(QWidget):
                 text += f" · Best reply {_prob(policy.get(strongest))} · Acceptable replies {_prob(sum(policy.get(m, 0) for m in data['good_after']))}"
             self.maia.setText(text)
 
+    def _mainline_at(self, ply):
+        board = self.mainline_board
+        while len(board.move_stack) > ply:
+            board.pop()
+        for move in self.game["moves"][len(board.move_stack):ply]:
+            board.push_uci(move)
+        return board.copy()
+
     def _root(self):
-        return board_at(self.game["root"], self.game["moves"], self.ply) if self.game else chess.Board()
+        return self._mainline_at(self.ply) if self.game else chess.Board()
 
     def _players(self):
         order = ("white", "black") if self.board.flip else ("black", "white")

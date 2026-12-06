@@ -281,6 +281,19 @@ def test_first_run_storage_and_filtered_review_across_games(tmp_path, pgn, fake_
         browser.tabs.setCurrentIndex(1)
         pump(app, lambda: browser.fetch is None and browser.game_table.rowCount() == 2)
         assert [browser.game_table.item(row, 9).text() for row in range(2)] == ["New", "New"]
+        newest, oldest = [row["id"] for row in browser.rows]
+        assert window.library.adjacent_game(newest, 1, {"query": "white"}) == oldest
+        assert window.library.adjacent_game(oldest, -1, {"query": "white"}) == newest
+        assert window.library.adjacent_game(newest, 1, {"query": "ExampleWhite"}) is None
+        assert window.library.adjacent_game(oldest, 1, {}) is None
+
+        browser.time_filter.setCurrentIndex(browser.time_filter.findData("600+5"))
+        pump(app, lambda: browser.fetch is None)
+        browser._show_time_controls({"600+5": True, "900+10": False})
+        assert browser.time_filter.currentText() == "600+5"
+        assert browser.game_options()["time_control"] == "600+5"
+        browser.time_filter.setCurrentIndex(0)
+        pump(app, lambda: browser.fetch is None and len(browser.rows) == 2)
         game_id = browser.rows[0]["id"]
         browser.open.click()
         window.review.go(7)

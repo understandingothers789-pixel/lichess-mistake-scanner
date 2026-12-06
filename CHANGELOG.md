@@ -1,5 +1,12 @@
 # What changed
 
+## v0.1.32
+
+- Speed up browsing in the Library’s Recently added order, stepping through long games, and checking variation membership during annotated PGN export.
+- Preserve exact time-control selections when a broadcast changes how the time control is displayed.
+- Use the PGN’s complete game date when the UTC date is missing or partial, and recover from corrupt complete download fragments in the same attempt.
+- Keep a Stockfish build available when a pending Shorts prediction can still queue a verification search.
+
 ## v0.1.31
 
 - Save Shorts positions to an ordered shortlist with notes and To review, Ready, or Published status.

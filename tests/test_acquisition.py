@@ -31,6 +31,13 @@ def test_metadata_filters_clock_annotation_and_variant_early():
     assert either[0][1]["white_elo"] is None
 
 
+def test_date_filter_uses_complete_date_when_utc_date_is_partial():
+    pgn = SAMPLE.replace('[UTCDate "2025.01.20"]', '[UTCDate "2025.??.??"]\n[Date "2025.01.20"]')
+    filters = GameFilter(since="2025-01-20", until="2025-01-20")
+    (_, game, reason), = records(io.StringIO(pgn), filters)
+    assert reason == "selected" and game["day"] == "2025-01-20"
+
+
 def test_local_compressed_pgn_same_identity(tmp_path, pgn):
     compressed = tmp_path / "games.pgn.zst"
     compressed.write_bytes(zstandard.ZstdCompressor().compress(pgn.read_bytes()))
@@ -190,6 +197,28 @@ def test_verified_range_download_and_checksum_failure(tmp_path):
         with pytest.raises(IntegrityError, match="SHA-256"):
             fetch_file(Network(client), "https://example.com/archive", destination, sha256="0" * 64, size=10)
     assert destination.read_bytes() == payload and not part.exists()
+
+
+@pytest.mark.parametrize("published_size", [None, 10])
+def test_download_recovers_from_corrupt_complete_partial(tmp_path, published_size):
+    payload = b"abcdefghij"
+    destination = tmp_path / "archive"
+    part = destination.with_suffix(".part")
+    part.write_bytes(b"x" * len(payload))
+    requests = []
+
+    def handle(request):
+        range_request = request.headers.get("Range")
+        requests.append(range_request)
+        if range_request:
+            return httpx.Response(416, headers={"Content-Range": "bytes */10"})
+        return httpx.Response(200, content=payload)
+
+    with mock_network(handle).client as client:
+        result = fetch_file(Network(client), "https://example.com/archive", destination,
+                            sha256=hashlib.sha256(payload).hexdigest(), size=published_size)
+    assert requests == ([None] if published_size else ["bytes=10-", None])
+    assert result.read_bytes() == payload and not part.exists()
 
 
 def test_remote_truncated_game_is_not_imported():

@@ -293,12 +293,13 @@ def _known(value: str | None) -> str | None:
 
 
 def _game_day(headers) -> str | None:
-    day = _known(headers.get("UTCDate")) or _known(headers.get("Date"))
-    if day:
-        try:
-            return date.fromisoformat(day.replace(".", "-")).isoformat()
-        except ValueError:
-            pass
+    for tag in ("UTCDate", "Date"):
+        day = _known(headers.get(tag))
+        if day:
+            try:
+                return date.fromisoformat(day.replace(".", "-")).isoformat()
+            except ValueError:
+                pass
     return None
 
 

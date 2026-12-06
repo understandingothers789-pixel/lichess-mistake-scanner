@@ -53,6 +53,7 @@ def annotated_pgn(library, scan_game: int) -> str:
         f"Threads 1; Hash {scan['rules']['hash_mb']} MiB"
     )
     nodes = [pgn, *pgn.mainline()]
+    mainline = set(nodes)
     for ply, item in library.evaluations(scan_game).items():
         nodes[ply].set_eval(_pov(Score(**item["score"])), item["depth"])
     for moment in library.moments(scan_game):
@@ -81,7 +82,7 @@ def annotated_pgn(library, scan_game: int) -> str:
                         current = current.variation(move)
                     except KeyError:
                         current = current.add_variation(move)
-                    if ply == 0 and current not in nodes:
+                    if ply == 0 and current not in mainline:
                         current.set_eval(_pov(variation.score), variation.depth)
     return pgn.accept(chess.pgn.StringExporter(headers=True, variations=True, comments=True, columns=88))
 

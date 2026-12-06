@@ -338,11 +338,16 @@ class LibraryView(QWidget):
         self.time_controls.update(updates)
         with QSignalBlocker(self.time_filter):
             text = self.time_filter.currentText()
+            selected_value = self._time_filters()["time_control"]
             self.time_filter.clear()
             self.time_filter.addItem("Any exact time", "")
             for value in sorted(self.time_controls, key=_time_order):
                 self.time_filter.addItem(value if self.time_controls[value] else time_control_label(value), value)
-            self.time_filter.setEditText(text)
+            index = self.time_filter.findData(selected_value)
+            if index >= 0:
+                self.time_filter.setCurrentIndex(index)
+            else:
+                self.time_filter.setEditText(text)
 
     def _show_results(self, view, page, fetched):
         next_page = len(fetched) > PAGE

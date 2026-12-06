@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 import time
 from contextlib import contextmanager
@@ -40,7 +41,8 @@ class Network:
         retry_after = response.headers.get("Retry-After") if response is not None else None
         if retry_after:
             try:
-                return max(default, float(retry_after))
+                seconds = float(retry_after)
+                return max(default, seconds) if math.isfinite(seconds) else default
             except ValueError:
                 try:
                     date = parsedate_to_datetime(retry_after)
@@ -131,14 +133,20 @@ def fetch_file(
 
     for attempt in range(4):
         offset = part.stat().st_size if part.exists() else 0
-        if size is not None and offset == size and part.exists():
-            break
+        if size is not None and offset == size and part.is_file():
+            if file_digest(part) == sha256:
+                return part.replace(destination)
+            part.unlink()
+            offset = 0
         headers = {"Range": f"bytes={offset}-"} if offset else {}
         try:
             with network.stream("GET", url, headers=headers, accepted=(416,)) as response:
                 if response.status_code == 416:
-                    if offset and re.fullmatch(f"bytes \\*/{offset}", response.headers.get("Content-Range", "")):
-                        break
+                    complete = (offset and (size is None or offset == size)
+                                and (limit is None or offset <= limit)
+                                and response.headers.get("Content-Range") == f"bytes */{offset}")
+                    if complete and file_digest(part) == sha256:
+                        return part.replace(destination)
                     part.unlink(missing_ok=True)
                     if attempt == 3:
                         raise IntegrityError("The server refused the download range.")

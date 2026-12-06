@@ -207,7 +207,7 @@ class Window(QMainWindow):
                 self.library.close_thread()
 
         def open_neighbor(identity):
-            if self.pages.currentIndex() != 0 or self.review.game["scan_game"] != current:
+            if self.pages.currentIndex() != 0 or (self.review.game or {}).get("scan_game") != current:
                 return
             if identity is None:
                 side = "previous" if direction < 0 else "next"

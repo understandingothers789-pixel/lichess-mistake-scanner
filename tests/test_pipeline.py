@@ -219,6 +219,25 @@ def test_legend_positions_and_shortlist_reuse_scanned_games(tmp_path, fake_profi
     assert reopened.game(tal["scan_game"]) is not None
 
 
+def test_pending_shorts_maia_keeps_engine_available_for_later_verification(tmp_path, pgn, fake_profile):
+    library = Library(tmp_path / "library.sqlite3")
+    library.save_engine(fake_profile)
+    filters = GameFilter()
+    game = next(records(StringIO(SAMPLE), filters))[1]
+    scan = library.create_scan("Shorts", [Source.local(pgn)], filters, SearchSettings(), fake_profile, 1)
+    assert library.import_game(library.ready_source()["id"], scan, game, 1)
+    discovery = library.claim("discovery")
+    library.finish_discovery(discovery, game, [], [], [], {},
+                             [(1, "e2e4", "e4", "e4", 1, 30, 50, 20, "d2d4")])
+
+    with pytest.raises(ValueError, match="unfinished"):
+        library.delete_engine(fake_profile["id"])
+    maia = library.claim("shorts_maia")
+    library.finish_shorts(maia, [], [])
+    library.delete_engine(fake_profile["id"])
+    assert library.engine(fake_profile["id"]) is None
+
+
 def test_restart_deduplicates_game_and_preserves_review(tmp_path, pgn, fake_profile):
     with pgn.open(encoding="utf-8") as stream:
         original = list(records(stream, GameFilter()))[0][1]

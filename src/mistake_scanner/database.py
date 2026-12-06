@@ -278,7 +278,12 @@ class Library:
             SELECT id, name, state FROM scans WHERE json_extract(profile, '$.id')=?
             AND (((game_limit=0 OR selected<game_limit) AND EXISTS (
                      SELECT 1 FROM sources WHERE scan_id=scans.id AND state IN ('pending','running','failed')))
-                 OR EXISTS (SELECT 1 FROM jobs WHERE scan_id=scans.id AND stage NOT IN ('maia','shorts_maia') AND state!='done'))
+                 OR EXISTS (
+                     SELECT 1 FROM jobs WHERE scan_id=scans.id AND state!='done'
+                     AND (stage NOT IN ('maia','shorts_maia') OR (stage='shorts_maia' AND EXISTS (
+                         SELECT 1 FROM shorts_ideas WHERE scan_game=jobs.target AND gap_cp<100
+                     )))
+                 ))
             ORDER BY id DESC LIMIT ?
         """, (identity, limit))]
 
@@ -778,13 +783,14 @@ class Library:
         return newest, controls
 
     def _game_query(self, query="", *, bookmarks=False, sort="recent", speed="", time_control=""):
-        order = {"recent": "scan_games.id DESC", "date": "games.day DESC", "white": "games.white COLLATE NOCASE",
+        order = {"date": "games.day DESC", "white": "games.white COLLATE NOCASE",
                  "black": "games.black COLLATE NOCASE", "rating": "games.white_elo DESC, games.black_elo DESC",
-                 "speed": "games.speed", "opening": "games.opening COLLATE NOCASE"}.get(sort, "scan_games.id DESC")
+                 "speed": "games.speed", "opening": "games.opening COLLATE NOCASE"}.get(sort)
         args = []
-        sql = """
-            FROM scan_games JOIN games ON games.id=scan_games.game_id
-            JOIN jobs ON jobs.stage='discovery' AND jobs.target=scan_games.id
+        join = "JOIN" if order else "CROSS JOIN"
+        sql = f"""
+            FROM scan_games {join} games ON games.id=scan_games.game_id
+            {join} jobs ON jobs.stage='discovery' AND jobs.target=scan_games.id
             WHERE 1=1
         """
         if query:
@@ -798,7 +804,7 @@ class Library:
             args.append(time_control)
         if bookmarks:
             sql += " AND scan_games.bookmarked=1"
-        return sql, args, f"{order},scan_games.id DESC"
+        return sql, args, f"{order},scan_games.id DESC" if order else "scan_games.id DESC"
 
     def game_page(self, query="", offset=0, limit=100, **options) -> list[dict]:
         source, args, order = self._game_query(query, **options)
@@ -885,13 +891,22 @@ class Library:
 
     def adjacent_game(self, current: int, direction: int, options: dict) -> int | None:
         source, args, order = self._game_query(**options)
-        neighbor = "LAG" if direction < 0 else "LEAD"
-        row = self.connection().execute(f"""
-            SELECT neighbor FROM (
-                SELECT scan_games.id, {neighbor}(scan_games.id) OVER (ORDER BY {order}) AS neighbor
-                {source}
-            ) WHERE id=?
-        """, [*args, current]).fetchone()
+        if order == "scan_games.id DESC":
+            operator, sort = (">", "ASC") if direction < 0 else ("<", "DESC")
+            row = self.connection().execute(f"""
+                SELECT scan_games.id {source}
+                AND scan_games.id {operator} ?
+                AND EXISTS (SELECT 1 {source} AND scan_games.id=?)
+                ORDER BY scan_games.id {sort} LIMIT 1
+            """, [*args, current, *args, current]).fetchone()
+        else:
+            neighbor = "LAG" if direction < 0 else "LEAD"
+            row = self.connection().execute(f"""
+                SELECT neighbor FROM (
+                    SELECT scan_games.id, {neighbor}(scan_games.id) OVER (ORDER BY {order}) AS neighbor
+                    {source}
+                ) WHERE id=?
+            """, [*args, current]).fetchone()
         return row[0] if row else None
 
     def review_ids(self, kind: str, options: dict) -> array:

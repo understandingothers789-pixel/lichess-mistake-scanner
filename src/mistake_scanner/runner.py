@@ -215,6 +215,7 @@ class Runner:
         prefer_shorts = False
         try:
             while not self.stop.is_set():
+                self.wakeup.clear()
                 with self.gate:
                     self.futures = {f: job for f, job in self.futures.items() if not f.done()}
                     running = [job for job in self.futures.values() if job["stage"] not in MAIA_STAGES]
@@ -244,7 +245,6 @@ class Runner:
                             self.futures[self.inference.submit(self._work, job)] = job
                 self.library.settle()
                 self.wakeup.wait(0.25)
-                self.wakeup.clear()
         except Exception as exc:
             self.last_error = f"Dispatcher: {exc}"
             LOG.exception("Dispatcher stopped")
