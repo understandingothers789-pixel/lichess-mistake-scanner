@@ -419,7 +419,7 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
     board_id = broadcast.params.get("board_id") if broadcast else None
 
     class FilteredBuilder(chess.pgn.GameBuilder):
-        has_result = False
+        movetext_result = None
         meta = None
 
         def end_headers(self):
@@ -433,7 +433,8 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
                 day = _game_day(headers) if use_calendar else None
                 if use_calendar and not _matches_calendar(day, headers.get("UTCTime"), filters, days):
                     self.reason = "filtered"
-                elif board_id and _broadcast_ids(headers.get("GameURL", ""))[2] != board_id:
+                elif board_id and (_broadcast_ids(headers.get("GameURL", ""))[2]
+                                   or _broadcast_ids(headers.get("Site", ""))[2]) != board_id:
                     self.reason = "filtered"
                 else:
                     self.meta = metadata(headers, known_rated, day=day)
@@ -441,7 +442,7 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
                         self.meta.update(speed=broadcast.params.get("speed"), rated=None, lichess_id=None)
                         if not self.meta["time_control"]:
                             self.meta["time_control"] = broadcast.params.get("time_control")
-                        for tag in ("GameURL", "BroadcastURL", "Site"):
+                        for tag in ("GameURL", "Site", "BroadcastURL"):
                             url = headers.get(tag, "")
                             if _broadcast_ids(url)[1] is not None:
                                 self.meta["broadcast_url"] = url
@@ -458,11 +459,11 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
             self.game.errors.append(error)
 
         def visit_result(self, result):
-            self.has_result = True
+            self.movetext_result = result
             super().visit_result(result)
 
         def result(self):
-            return self.game, getattr(self, "reason", ""), self.has_result, self.meta
+            return self.game, getattr(self, "reason", ""), self.movetext_result, self.meta
 
     while True:
         reader.reset(keep=index >= start)
@@ -470,14 +471,14 @@ def records(text, filters: GameFilter, start: int = 0, check=lambda: None, *, re
         entry = chess.pgn.read_game(reader, Visitor=FilteredBuilder)
         if entry is None:
             return
-        game, reason, complete, meta = entry
+        game, reason, movetext_result, meta = entry
         if reason:
             yield index, None, reason
             continue
-        if game.errors or (remote and not complete):
+        if game.errors or (remote and movetext_result != game.headers.get("Result")):
             yield index, None, "malformed"
             continue
-        if broadcast and game.headers.get("Result") not in ("1-0", "0-1", "1/2-1/2"):
+        if broadcast and movetext_result not in ("1-0", "0-1", "1/2-1/2"):
             yield index, None, "filtered"
             continue
         board = game.board()

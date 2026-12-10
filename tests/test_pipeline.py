@@ -13,7 +13,7 @@ from mistake_scanner.database import Library
 from mistake_scanner.engines import inspect_engine
 from mistake_scanner.exports import annotated_pgn, moment_data, write_export
 from mistake_scanner.model import GameFilter, Score, SearchSettings, Source, Variation, board_at, file_digest, position_key
-from mistake_scanner.network import Network
+from mistake_scanner.network import Interrupted, Network
 from mistake_scanner.runner import Runner
 from conftest import SAMPLE, executable_from_env
 
@@ -236,6 +236,49 @@ def test_pending_shorts_maia_keeps_engine_available_for_later_verification(tmp_p
     library.finish_shorts(maia, [], [])
     library.delete_engine(fake_profile["id"])
     assert library.engine(fake_profile["id"]) is None
+
+
+def test_pause_between_parsing_and_import_keeps_the_record_for_resume(tmp_path, pgn, fake_profile):
+    library = Library(tmp_path / "library.sqlite3")
+    filters = GameFilter()
+    scan = library.create_scan("Pause boundary", [Source.local(pgn)], filters, SearchSettings(), fake_profile, 1)
+    game = next(records(StringIO(SAMPLE), filters))[1]
+    source = library.ready_source()["id"]
+
+    library.set_state(scan, "paused")
+    with pytest.raises(Interrupted):
+        library.import_game(source, scan, game, 1)
+    assert library.source_cursor(source) == 0
+    assert library.scan(scan)["selected"] == 0
+    assert library.game_page() == []
+
+    library.set_state(scan, "running")
+    assert library.import_game(source, scan, game, 1)
+    assert library.source_cursor(source) == 1
+    assert library.scan(scan)["selected"] == 1
+
+
+def test_position_exports_survive_missing_engine_lines(tmp_path, pgn, fake_profile):
+    library = Library(tmp_path / "library.sqlite3")
+    filters = GameFilter()
+    scan = library.create_scan("Export", [Source.local(pgn)], filters, SearchSettings(), fake_profile, 1)
+    game = next(records(StringIO(SAMPLE), filters))[1]
+    assert library.import_game(library.ready_source()["id"], scan, game, 1)
+    target = library.game_page()[0]["id"]
+    board = board_at(game["root"], game["moves"], 1)
+    with library.transaction() as db:
+        moment = db.execute("""
+            INSERT INTO mistakes(scan_game, ply, position, played, state, discovery, detail)
+            VALUES (?, 2, ?, 'e7e5', 'verified', '{"best":"e7e5"}',
+                    '{"before_key":"missing-before","after_key":"missing-after","best":"c7c5"}')
+        """, (target, position_key(board))).lastrowid
+
+    path = tmp_path / "position.fen"
+    assert write_export(library, path, "fen", moments=[moment]) == 1
+    assert path.read_text().strip() == board.fen()
+    data = moment_data(library, moment)
+    assert data["best"] == "c7c5" and data["solution"] == ["c7c5"]
+    assert data["before"] == data["after"] == []
 
 
 def test_restart_deduplicates_game_and_preserves_review(tmp_path, pgn, fake_profile):

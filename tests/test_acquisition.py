@@ -145,6 +145,7 @@ def test_broadcast_links_export_finished_games_with_event_metadata():
            .replace("https://lichess.org/AbcD1234", "London, England")
            .replace('[TimeControl "600+5"]', f'[GameURL "{board_url}"]\n[BroadcastURL "{round_url}"]'))
     ongoing = pgn.replace("Board001", "Board002").replace("1-0", "*")
+    stale_result = pgn.replace("Qxf7# 1-0", "Qxf7# *")
     another = pgn.replace("Board001", "Board003").replace("ExampleWhite", "Another Player")
     payload = {"tour": {"name": "Test Open", "info": {"fideTC": "standard", "tc": "90 min + 30 sec"}},
                "round": {"name": "Round 1"}, "games": [{"id": "Board001", "name": "Board 1"}]}
@@ -154,7 +155,7 @@ def test_broadcast_links_export_finished_games_with_event_metadata():
             return httpx.Response(200, json=payload)
         assert request.url.path in ("/api/broadcast/Tour0001.pgn", "/api/broadcast/round/Round001.pgn")
         assert request.url.params["clocks"] == "true"
-        return httpx.Response(200, text=pgn + ongoing + another)
+        return httpx.Response(200, text=pgn + ongoing + another + stale_result)
 
     network = mock_network(handle)
     with network.client:
@@ -167,12 +168,17 @@ def test_broadcast_links_export_finished_games_with_event_metadata():
             with open_pgn(source, network) as text:
                 items = list(records(text, GameFilter(speeds=("classical",), clocks=True), remote=True, broadcast=source))
             assert items[1][2] == "filtered"
+            assert items[-1][2] == "malformed"
             assert sum(reason == "selected" for _, _, reason in items) == count
             game = items[0][1]
             assert game["broadcast_url"] == board_url and game["site"] == "London, England"
             assert game["lichess_id"] is None and game["rated"] is None
             assert game["white_elo"] == 1843 and game["clocks"][0] == 603
             assert game["time_control"] == "90 min + 30 sec" and game["event"] == "Test Open"
+        source, _ = broadcast_source(network, board_url)
+        site_only = pgn.replace(f'[GameURL "{board_url}"]\n', "").replace("London, England", board_url)
+        _, game, reason = next(records(io.StringIO(site_only), GameFilter(), remote=True, broadcast=source))
+        assert reason == "selected" and game["broadcast_url"] == board_url
         with pytest.raises(ValueError, match="public Lichess broadcast"):
             broadcast_source(network, f"https://example.com/broadcast/test-open/Tour0001")
 

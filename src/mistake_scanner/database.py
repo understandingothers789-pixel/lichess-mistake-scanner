@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .model import GameFilter, SearchSettings, Source, Variation, board_at, encode, position_key
+from .network import Interrupted
 
 SCHEMA = """
 CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -390,6 +391,9 @@ class Library:
     def import_game(self, source_id: int, scan_id: int, game: dict,
                     index: int, skipped: int = 0, malformed: int = 0) -> bool:
         with self.transaction() as db:
+            scan = db.execute("SELECT state FROM scans WHERE id=?", (scan_id,)).fetchone()
+            if scan is None or scan["state"] != "running":
+                raise Interrupted()
             db.execute("""
                 UPDATE sources SET seen=MAX(seen, ?), skipped=skipped+?, malformed=malformed+? WHERE id=?
             """, (index, skipped, malformed, source_id))

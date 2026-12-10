@@ -87,18 +87,30 @@ def annotated_pgn(library, scan_game: int) -> str:
     return pgn.accept(chess.pgn.StringExporter(headers=True, variations=True, comments=True, columns=88))
 
 
-def moment_data(library, identity: int) -> dict:
+def _moment_position(library, identity: int):
     moment = library.mistake(identity)
     game = library.game(moment["scan_game"])
     board = board_at(game["root"], game["moves"], moment["ply"] - 1)
+    return moment, game, board
+
+
+def moment_data(library, identity: int) -> dict:
+    moment, game, board = _moment_position(library, identity)
     detail = moment["detail"]
-    before = [v.dump() for v in library.cached_search(detail["before_key"])] if detail else []
-    after = [v.dump() for v in library.cached_search(detail["after_key"])] if detail else []
+    discovery = moment["discovery"]
+    before = [v.dump() for v in library.cached_search(detail["before_key"]) or ()] if detail else []
+    after = [v.dump() for v in library.cached_search(detail["after_key"]) or ()] if detail else []
+    best = detail["best"] if detail else discovery["best"]
+    if before:
+        solution = list(before[0]["pv"])
+    elif detail:
+        solution = [best] if best else []
+    else:
+        solution = list(discovery["discovery_best"]["pv"])
     return {
         "id": identity, "scan_game": moment["scan_game"], "fen": board.fen(),
         "ply": moment["ply"], "played": moment["played"], "state": moment["state"],
-        "best": detail["best"] if detail else moment["discovery"]["best"],
-        "solution": list(before[0]["pv"]) if before else list(moment["discovery"]["discovery_best"]["pv"]),
+        "best": best, "solution": solution,
         "loss_cp": moment["loss_cp"], "clock_seconds": moment["clock"], "maia_rating": moment["maia_elo"],
         "maia_probability": moment["probability"], "before_policy": library.policy(moment["before_policy"]),
         "after_policy": library.policy(moment["after_policy"]), "before": before, "after": after,
@@ -145,11 +157,12 @@ def write_export(library, destination: Path, kind: str, *, games=(), moments=())
                     stream.write(annotated_pgn(library, identity) + "\n\n")
                 elif kind == "original":
                     stream.write(library.game(identity)["original"].rstrip() + "\n\n")
+                elif kind == "fen":
+                    _, _, board = _moment_position(library, identity)
+                    stream.write(board.fen() + "\n")
                 else:
                     item = moment_data(library, identity)
-                    if kind == "fen":
-                        stream.write(item["fen"] + "\n")
-                    elif kind == "csv":
+                    if kind == "csv":
                         item["source"] = item["game"]["site"]
                         item["stockfish_commit"] = item["analysis"]["engine"]["commit"]
                         item["solution"] = " ".join(item["solution"])

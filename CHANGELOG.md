@@ -1,5 +1,11 @@
 # What changed
 
+## v0.1.33
+
+- Honor Pause and Cancel at the moment an imported game would be saved, and resume from the last committed record.
+- Skip remote games with conflicting result markers and recognize single-board broadcast links stored in the PGN Site tag.
+- Export FEN, JSON, and puzzle positions when saved engine lines are unavailable.
+
 ## v0.1.32
 
 - Speed up browsing in the Library’s Recently added order, stepping through long games, and checking variation membership during annotated PGN export.
